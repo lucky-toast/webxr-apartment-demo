@@ -4,6 +4,10 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "start": "npx serve . -l 8080"
+    "start": "npx serve . -l 8080",
+    "bake": "node tools/bake.mjs"
+  },
+  "devDependencies": {
+    "three": "^0.187.0"
   }
 }

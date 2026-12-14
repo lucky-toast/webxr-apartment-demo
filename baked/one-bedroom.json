@@ -1,0 +1,9 @@
+{
+  "signature": "7d7f0a67",
+  "model": "one-bedroom.glb",
+  "lightMap": "one-bedroom-lightmap.webp",
+  "lightMapIntensity": 5.858876708771899,
+  "resolution": 2048,
+  "samples": 1024,
+  "blender": "5.3.1"
+}

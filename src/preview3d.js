@@ -1,16 +1,19 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildPlanGroup } from './planMesh.js';
-import { addLighting } from './lighting.js';
+import { addLighting, configureRenderer } from './lighting.js';
+import { loadBakedPlan } from './bakedPlans.js';
 
-export function createPreview(container, plan) {
+export async function createPreview(container, plan) {
+  const baked = await loadBakedPlan(plan);
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  configureRenderer(renderer);
   container.append(renderer.domElement);
 
   const scene = new THREE.Scene();
-  addLighting(scene, renderer);
-  scene.add(buildPlanGroup(plan));
+  addLighting(scene, renderer, { baked: Boolean(baked) });
+  scene.add(buildPlanGroup(plan, baked));
 
   const { w, d } = plan.footprint;
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);

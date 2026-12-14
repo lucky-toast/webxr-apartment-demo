@@ -1,0 +1,9 @@
+{
+  "signature": "a1a280fa",
+  "model": "studio.glb",
+  "lightMap": "studio-lightmap.webp",
+  "lightMapIntensity": 5.757502899311545,
+  "resolution": 2048,
+  "samples": 1024,
+  "blender": "5.3.1"
+}

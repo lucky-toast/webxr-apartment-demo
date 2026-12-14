@@ -54,6 +54,19 @@ export function withArea(plan) {
   return { ...plan, areaM2, areaSqFt: toSquareFeet(areaM2) };
 }
 
+const GEOMETRY_KEYS = ['ceilingHeight', 'wallThickness', 'footprint', 'rooms', 'walls', 'openings', 'fixtures'];
+
+// FNV-1a over the fields that shape the 3D model, so a baked model can be matched to the plan it came from.
+export function planSignature(plan) {
+  const text = JSON.stringify(GEOMETRY_KEYS.map(key => plan[key]));
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
 export async function loadPlans(urls = PLAN_URLS, fetchImpl = fetch) {
   return Promise.all(
     urls.map(async url => {
