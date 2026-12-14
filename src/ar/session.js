@@ -78,13 +78,48 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
   let hitTestSource = null;
   let referenceSpace = null;
 
+  let ended = false;
+
+  // Calls into WebXR must happen while the session is still alive: run this before session.end().
+  const releaseXr = () => {
+    try {
+      hitTestSource?.cancel();
+    } catch {
+      // Already cancelled or the session is shutting down.
+    }
+    hitTestSource = null;
+    placement?.releaseXr();
+  };
+
+  const endSession = () => {
+    if (ended) return Promise.resolve();
+    releaseXr();
+    return session.end().catch(() => {});
+  };
+
+  const disposeScene = () => {
+    try {
+      placement?.dispose();
+    } catch (error) {
+      console.warn(`AR cleanup failed: ${error.message}`);
+    }
+    scene.clear();
+  };
+
   const finish = () => {
-    hitTestSource?.cancel();
+    ended = true;
+    // The session is gone, and so are its hit-test source and anchors: do not touch them from here on.
+    hitTestSource = null;
     renderer.setAnimationLoop(null);
-    placement?.dispose();
-    overlay.dispose();
-    overlayRoot.classList.remove('is-active');
-    onEnd?.();
+    try {
+      overlay.dispose();
+    } finally {
+      overlayRoot.classList.remove('is-active');
+      // three.js restores the renderer in its own 'end' listener, which runs after this one.
+      // Free GPU resources only once that is done, not in the middle of the XR teardown.
+      setTimeout(disposeScene, 0);
+      onEnd?.();
+    }
   };
   session.addEventListener('end', finish, { once: true });
 
@@ -96,20 +131,23 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
     referenceSpace = renderer.xr.getReferenceSpace();
     const viewerSpace = await session.requestReferenceSpace('viewer');
     hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
+    if (ended) return;
 
     const anchorsAvailable = anchorsAreAvailable(session);
     placement = createPlacement({ scene, plans, bakedPlans, overlay, referenceSpace, anchorsAvailable, initialPlanId });
     if (!anchorsAvailable) overlay.setNotice(DRIFT_NOTICE);
   } catch (error) {
-    await session.end().catch(() => {});
+    await endSession();
     throw error;
   }
 
-  overlay.on('exit', () => session.end());
-  session.addEventListener('select', event => placement.handleSelect(event));
+  overlay.on('exit', endSession);
+  session.addEventListener('select', event => {
+    if (!ended) placement.handleSelect(event);
+  });
 
   renderer.setAnimationLoop((_time, frame) => {
-    if (!frame) return;
+    if (!frame || ended) return;
     const viewerPose = frame.getViewerPose(referenceSpace);
     const trackingLost = !viewerPose || viewerPose.emulatedPosition;
     const hitResult = trackingLost ? null : findHorizontalHit(frame, hitTestSource, referenceSpace);

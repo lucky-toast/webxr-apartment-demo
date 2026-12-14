@@ -2,8 +2,8 @@ import { describePlan } from '../plans.js';
 
 const TOAST_DURATION_MS = 2400;
 
-function shieldFromXrSelect(element) {
-  element.addEventListener('beforexrselect', event => event.preventDefault());
+function shieldFromXrSelect(element, signal) {
+  element.addEventListener('beforexrselect', event => event.preventDefault(), { signal });
 }
 
 export function createOverlay(root) {
@@ -16,27 +16,30 @@ export function createOverlay(root) {
   const actionBar = root.querySelector('.ar-actions');
   const visibilityButton = actionBar.querySelector('[data-action="toggle-visibility"]');
   let toastTimer = null;
+  // The overlay's elements outlive each AR session: dispose() removes this session's listeners from them.
+  const listeners = new AbortController();
+  const { signal } = listeners;
 
   const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
 
-  shieldFromXrSelect(exitButton);
-  exitButton.addEventListener('click', () => emit('exit'));
+  shieldFromXrSelect(exitButton, signal);
+  exitButton.addEventListener('click', () => emit('exit'), { signal });
 
-  shieldFromXrSelect(picker);
+  shieldFromXrSelect(picker, signal);
   picker.addEventListener('click', event => {
     const chip = event.target.closest('.ar-chip');
     if (chip && !chip.disabled) emit('pick', { planId: chip.dataset.planId });
-  });
+  }, { signal });
 
-  shieldFromXrSelect(actionBar);
+  shieldFromXrSelect(actionBar, signal);
   actionBar.addEventListener('click', event => {
     const button = event.target.closest('[data-action]');
     if (button) emit(button.dataset.action);
-  });
+  }, { signal });
 
   return {
     on(name, listener) {
-      events.addEventListener(name, event => listener(event.detail));
+      events.addEventListener(name, event => listener(event.detail), { signal });
     },
     setHint(text) {
       if (hint.textContent === text) return;
@@ -81,6 +84,7 @@ export function createOverlay(root) {
       }, TOAST_DURATION_MS);
     },
     dispose() {
+      listeners.abort();
       clearTimeout(toastTimer);
       toast.hidden = true;
       actionBar.hidden = true;
