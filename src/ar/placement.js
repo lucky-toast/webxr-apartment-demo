@@ -70,6 +70,8 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
   let pendingPlacement = false;
   let ghostYaw = 0;
   let driftReported = false;
+  // Set once the XR session is over: its anchors are gone and must not be touched again.
+  let xrReleased = false;
 
   const entryFor = planId => entries.find(entry => entry.plan.id === planId);
   const hasUnplacedPlans = () => placedByPlanId.size < entries.length;
@@ -113,10 +115,11 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
     if (!anchorsAvailable) return;
     try {
       const anchor = await hitResult.createAnchor();
+      if (xrReleased) return;
       if (placed.removed) anchor.delete();
       else placed.anchor = anchor;
     } catch {
-      reportDrift();
+      if (!xrReleased) reportDrift();
     }
   }
 
@@ -191,9 +194,20 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
     refreshPlacedModels();
   }
 
+  function deleteAnchor(placed) {
+    const { anchor } = placed;
+    placed.anchor = null;
+    if (!anchor || xrReleased) return;
+    try {
+      anchor.delete();
+    } catch {
+      // The session may already be shutting down; its anchors go with it.
+    }
+  }
+
   function discardPlaced(placed) {
     placed.removed = true;
-    placed.anchor?.delete();
+    deleteAnchor(placed);
     scene.remove(placed.pivot);
     disposeGroupMaterials(placed.pivot);
   }
@@ -293,7 +307,15 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
       else if (status === 'ready') pendingPlacement = true;
     },
 
+    // Deletes anchors while the session is still running. After this, nothing here calls into WebXR again.
+    releaseXr() {
+      placedByPlanId.forEach(deleteAnchor);
+      xrReleased = true;
+    },
+
+    // Frees GPU resources only; safe to call after the session has ended.
     dispose() {
+      xrReleased = true;
       placedByPlanId.forEach(discardPlaced);
       placedByPlanId.clear();
       entries.forEach(entry => {
