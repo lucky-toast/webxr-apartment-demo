@@ -4,6 +4,8 @@ import { PLACEMENT_MARGIN, createFootprint, footprintsOverlap, yawFacingEntry } 
 
 export const TABLETOP_SCALE = 1 / 25;
 
+const QUARTER_TURN = Math.PI / 2;
+const HIT_PADDING = 0.4;
 const MIN_VIEWER_DISTANCE_FOR_TURNING = 0.05;
 const RETICLE_LIFT = 0.001;
 const DRIFT_NOTICE = 'Anchors unavailable: pins may drift.';
@@ -15,6 +17,28 @@ function createReticle() {
   reticle.add(new THREE.Mesh(new THREE.CircleGeometry(0.006, 16).rotateX(-Math.PI / 2), material));
   reticle.visible = false;
   return reticle;
+}
+
+function createHitMesh({ footprint, ceilingHeight }) {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(footprint.w + HIT_PADDING, ceilingHeight, footprint.d + HIT_PADDING),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  mesh.position.y = ceilingHeight / 2;
+  return mesh;
+}
+
+function createReservedSpaceMarker({ footprint }) {
+  const slab = new THREE.Mesh(
+    new THREE.BoxGeometry(footprint.w, 0.04, footprint.d),
+    new THREE.MeshBasicMaterial({ color: 0x8fa3b6, transparent: true, opacity: 0.35, depthWrite: false })
+  );
+  const outline = new THREE.LineSegments(new THREE.EdgesGeometry(slab.geometry), new THREE.LineBasicMaterial({ color: 0x5d7488 }));
+  const marker = new THREE.Group();
+  marker.add(slab, outline);
+  marker.position.y = 0.02;
+  marker.visible = false;
+  return marker;
 }
 
 function createMount(template) {
@@ -37,7 +61,10 @@ export function createPlacement({ scene, plans, overlay, referenceSpace, anchors
   const reticle = createReticle();
   scene.add(reticle);
 
+  const raycaster = new THREE.Raycaster();
+  const rayOrientation = new THREE.Quaternion();
   const placedByPlanId = new Map();
+  let selectedPlanId = null;
   let armedPlanId = (plans.find(plan => plan.id === initialPlanId) ?? plans[0]).id;
   let status = 'searching';
   let pendingPlacement = false;
@@ -101,16 +128,90 @@ export function createPlacement({ scene, plans, overlay, referenceSpace, anchors
     }
   }
 
+  function refreshPlacedModels() {
+    for (const placed of placedByPlanId.values()) {
+      setVisualState(placed.model, placed.plan.id === selectedPlanId ? 'selected' : 'solid');
+      placed.model.visible = !placed.hidden;
+      placed.reservedSpaceMarker.visible = placed.hidden;
+    }
+    const selected = placedByPlanId.get(selectedPlanId);
+    if (selected) overlay.showActions({ hidden: selected.hidden });
+    else overlay.hideActions();
+  }
+
   function commitPlacement(entry, hitResult, position, yaw) {
     const { pivot, model } = createMount(entry.template);
+    const hitMesh = createHitMesh(entry.plan);
+    const reservedSpaceMarker = createReservedSpaceMarker(entry.plan);
+    pivot.add(hitMesh, reservedSpaceMarker);
     pivot.position.copy(position);
     pivot.rotation.y = yaw;
     scene.add(pivot);
-    const placed = { plan: entry.plan, pivot, model, yaw, anchor: null, removed: false };
+    const placed = { plan: entry.plan, pivot, model, hitMesh, reservedSpaceMarker, yaw, hidden: false, anchor: null, removed: false };
     placedByPlanId.set(entry.plan.id, placed);
     armedPlanId = nextUnplacedPlanId(entry.plan.id);
     refreshPicker();
+    refreshPlacedModels();
     attachAnchor(placed, hitResult);
+  }
+
+  function pickPlacedModel(event) {
+    const pose = event.frame.getPose(event.inputSource.targetRaySpace, referenceSpace);
+    if (!pose) return null;
+    const { position, orientation } = pose.transform;
+    rayOrientation.set(orientation.x, orientation.y, orientation.z, orientation.w);
+    raycaster.ray.origin.set(position.x, position.y, position.z);
+    raycaster.ray.direction.set(0, 0, -1).applyQuaternion(rayOrientation);
+    scene.updateMatrixWorld(true);
+    const placedModels = [...placedByPlanId.values()];
+    const [closest] = raycaster.intersectObjects(placedModels.map(placed => placed.hitMesh), false);
+    return closest ? placedModels.find(placed => placed.hitMesh === closest.object) : null;
+  }
+
+  function selectedPlacedModel() {
+    return placedByPlanId.get(selectedPlanId) ?? null;
+  }
+
+  function rotateSelected() {
+    const placed = selectedPlacedModel();
+    if (!placed) return;
+    const nextYaw = placed.yaw + QUARTER_TURN;
+    if (overlapsPlacedModel(footprintFor(placed.plan, placed.pivot.position, nextYaw), placed.plan.id)) {
+      overlay.flash('No room to rotate here');
+      return;
+    }
+    placed.yaw = nextYaw;
+    placed.pivot.rotation.y = nextYaw;
+  }
+
+  function toggleSelectedVisibility() {
+    const placed = selectedPlacedModel();
+    if (!placed) return;
+    placed.hidden = !placed.hidden;
+    refreshPlacedModels();
+  }
+
+  function discardPlaced(placed) {
+    placed.removed = true;
+    placed.anchor?.delete();
+    scene.remove(placed.pivot);
+    disposeGroupMaterials(placed.pivot);
+  }
+
+  function removeSelected() {
+    const placed = selectedPlacedModel();
+    if (!placed) return;
+    discardPlaced(placed);
+    placedByPlanId.delete(placed.plan.id);
+    selectedPlanId = null;
+    armedPlanId ??= placed.plan.id;
+    refreshPicker();
+    refreshPlacedModels();
+  }
+
+  function selectPlan(planId) {
+    selectedPlanId = planId;
+    refreshPlacedModels();
   }
 
   function updateGhost(entry, position, viewerPosition) {
@@ -137,6 +238,10 @@ export function createPlacement({ scene, plans, overlay, referenceSpace, anchors
     armedPlanId = planId;
     refreshPicker();
   });
+  overlay.on('rotate', rotateSelected);
+  overlay.on('toggle-visibility', toggleSelectedVisibility);
+  overlay.on('remove', removeSelected);
+  overlay.on('deselect', () => selectPlan(null));
 
   return {
     get status() {
@@ -182,17 +287,14 @@ export function createPlacement({ scene, plans, overlay, referenceSpace, anchors
       pendingPlacement = false;
     },
 
-    handleSelect() {
-      if (status === 'ready') pendingPlacement = true;
+    handleSelect(event) {
+      const tapped = pickPlacedModel(event);
+      if (tapped) selectPlan(tapped.plan.id);
+      else if (status === 'ready') pendingPlacement = true;
     },
 
     dispose() {
-      [...placedByPlanId.values()].forEach(placed => {
-        placed.removed = true;
-        placed.anchor?.delete();
-        scene.remove(placed.pivot);
-        disposeGroupMaterials(placed.pivot);
-      });
+      placedByPlanId.forEach(discardPlaced);
       placedByPlanId.clear();
       entries.forEach(entry => {
         scene.remove(entry.ghost.pivot);

@@ -13,6 +13,8 @@ export function createOverlay(root) {
   const notice = root.querySelector('.ar-notice');
   const exitButton = root.querySelector('.ar-exit');
   const picker = root.querySelector('.ar-picker');
+  const actionBar = root.querySelector('.ar-actions');
+  const visibilityButton = actionBar.querySelector('[data-action="toggle-visibility"]');
   let toastTimer = null;
 
   const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
@@ -24,6 +26,12 @@ export function createOverlay(root) {
   picker.addEventListener('click', event => {
     const chip = event.target.closest('.ar-chip');
     if (chip && !chip.disabled) emit('pick', { planId: chip.dataset.planId });
+  });
+
+  shieldFromXrSelect(actionBar);
+  actionBar.addEventListener('click', event => {
+    const button = event.target.closest('[data-action]');
+    if (button) emit(button.dataset.action);
   });
 
   return {
@@ -53,6 +61,13 @@ export function createOverlay(root) {
         })
       );
     },
+    showActions({ hidden }) {
+      visibilityButton.textContent = hidden ? 'Show' : 'Hide';
+      actionBar.hidden = false;
+    },
+    hideActions() {
+      actionBar.hidden = true;
+    },
     setNotice(text) {
       notice.textContent = text;
       notice.hidden = !text;
@@ -68,6 +83,7 @@ export function createOverlay(root) {
     dispose() {
       clearTimeout(toastTimer);
       toast.hidden = true;
+      actionBar.hidden = true;
       notice.hidden = true;
       hint.hidden = true;
       hint.textContent = '';

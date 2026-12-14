@@ -98,7 +98,7 @@ body:not([data-ar="supported"]) .ar-only { display: none; }
   background: rgb(20 26 23 / 78%); backdrop-filter: blur(6px); text-align: center; font-size: 1.05rem; font-weight: 600;
 }
 .ar-hint { top: 84px; right: 16px; }
-.ar-notice { top: 16px; right: 140px; font-size: 0.85rem; font-weight: 500; padding: 10px 14px; background: rgb(122 72 8 / 85%); text-align: left; }
+.ar-notice { top: 148px; right: 16px; font-size: 0.85rem; font-weight: 500; padding: 8px 14px; background: rgb(122 72 8 / 85%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ar-toast { top: 50%; right: 16px; transform: translateY(-50%); background: rgb(160 38 27 / 90%); }
 
 .ar-bottom { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -111,3 +111,11 @@ body:not([data-ar="supported"]) .ar-only { display: none; }
 .ar-chip-detail { font-size: 0.85rem; opacity: 0.8; }
 .ar-chip[aria-pressed="true"] { border-color: #8fd3b6; background: rgb(48 84 70 / 92%); }
 .ar-chip:disabled { opacity: 0.45; }
+
+.ar-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; pointer-events: auto; }
+.ar-actions button {
+  min-height: 56px; border: 0; border-radius: 16px; background: rgb(20 26 23 / 82%); color: #fff;
+  font-size: 1.05rem; font-weight: 700; backdrop-filter: blur(6px);
+}
+.ar-actions button:active { background: rgb(48 84 70 / 95%); }
+.ar-actions [data-action="remove"] { background: rgb(150 38 28 / 88%); }
