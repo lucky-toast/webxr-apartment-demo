@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { findWallOpenings, splitWall } from './wallSplit.js';
 import { describePlan } from './plans.js';
 import { doorSwing, fixtureFrame } from './layout.js';
-import { buildFurniture } from './furniture.js';
+import { buildFurniture, furnitureKind } from './furniture.js';
 import { createFloorMaterial, createPalette, createShadowMaterial } from './materials.js';
 
 export { splitWall };
@@ -52,25 +52,54 @@ function addShadow(parent, material, { x, y, z, width, depth, yaw = 0 }) {
 
 const samePoint = (first, second) => Math.hypot(first[0] - second[0], first[1] - second[1]) < CORNER_EPSILON;
 
-function endsAtCorner(point, wall, walls) {
-  return walls.some(other => other !== wall && (samePoint(other.a, point) || samePoint(other.b, point)));
-}
-
 function wallDirection(wall) {
   const length = Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]);
   return [(wall.b[0] - wall.a[0]) / length, (wall.b[1] - wall.a[1]) / length];
 }
 
+const runsAlongX = wall => Math.abs(wall.b[0] - wall.a[0]) >= Math.abs(wall.b[1] - wall.a[1]);
+
+function meetsAtCorner(point, wall, walls) {
+  const [directionX, directionZ] = wallDirection(wall);
+  return walls.some(other => {
+    if (other === wall || !(samePoint(other.a, point) || samePoint(other.b, point))) return false;
+    const [otherX, otherZ] = wallDirection(other);
+    return Math.abs(directionX * otherZ - directionZ * otherX) > CORNER_EPSILON;
+  });
+}
+
+function endsMidWall(point, wall, walls) {
+  return walls.some(other => {
+    if (other === wall || samePoint(other.a, point) || samePoint(other.b, point)) return false;
+    const [directionX, directionZ] = wallDirection(other);
+    const offsetX = point[0] - other.a[0];
+    const offsetZ = point[1] - other.a[1];
+    const along = offsetX * directionX + offsetZ * directionZ;
+    const across = Math.abs(offsetX * directionZ - offsetZ * directionX);
+    return across < CORNER_EPSILON && along > 0 && along < Math.hypot(other.b[0] - other.a[0], other.b[1] - other.a[1]);
+  });
+}
+
+// At a corner the wall along x runs through the corner square and the other wall stops at its face;
+// a wall ending against the middle of another stops at its face too. No two faces then overlap
+// (overlapping faces flicker, and baked light makes them visibly differ).
+function cornerGrowth(point, wall, walls, thickness) {
+  if (endsMidWall(point, wall, walls)) return -thickness / 2;
+  if (!meetsAtCorner(point, wall, walls)) return 0;
+  return runsAlongX(wall) ? thickness / 2 : -thickness / 2;
+}
+
 function extendedPiece(piece, wall, walls, thickness) {
   const direction = wallDirection(wall);
-  const growth = thickness / 2;
   const start = [...piece.start];
   const end = [...piece.end];
-  if (samePoint(piece.start, wall.a) && endsAtCorner(wall.a, wall, walls)) {
+  if (samePoint(piece.start, wall.a)) {
+    const growth = cornerGrowth(wall.a, wall, walls, thickness);
     start[0] -= direction[0] * growth;
     start[1] -= direction[1] * growth;
   }
-  if (samePoint(piece.end, wall.b) && endsAtCorner(wall.b, wall, walls)) {
+  if (samePoint(piece.end, wall.b)) {
+    const growth = cornerGrowth(wall.b, wall, walls, thickness);
     end[0] += direction[0] * growth;
     end[1] += direction[1] * growth;
   }
@@ -108,11 +137,11 @@ function createLabelSprite(plan) {
   return sprite;
 }
 
-function addFloors(content, plan, toLocal) {
-  for (const room of plan.rooms) {
+function addFloors(content, plan, toLocal, floors) {
+  plan.rooms.forEach((room, index) => {
     const [x, z] = toLocal([room.x + room.w / 2, room.z + room.d / 2]);
-    addBox(content, createFloorMaterial(room), { x, y: -FLOOR_THICKNESS / 2, z, width: room.w, height: FLOOR_THICKNESS, depth: room.d });
-  }
+    addBox(content, floors[index], { x, y: -FLOOR_THICKNESS / 2, z, width: room.w, height: FLOOR_THICKNESS, depth: room.d });
+  });
 }
 
 function addWalls(content, plan, toLocal, palette) {
@@ -130,7 +159,7 @@ function addWalls(content, plan, toLocal, palette) {
       };
       addBox(content, palette.wall, { ...placement, y: (piece.bottom + piece.top) / 2, height: piece.top - piece.bottom });
       if (piece.top >= plan.ceilingHeight - CORNER_EPSILON) {
-        addBox(content, palette.wallCap, { ...placement, y: piece.top + WALL_CAP_HEIGHT / 2, height: WALL_CAP_HEIGHT, depth: plan.wallThickness + 0.004 });
+        addBox(content, palette.wallCap, { ...placement, y: piece.top + WALL_CAP_HEIGHT / 2, height: WALL_CAP_HEIGHT });
       }
     }
   }
@@ -185,16 +214,23 @@ function counterOptions(fixture, counters) {
   return { cooktop: fixture === counters[0], sink: fixture === counters[counters.length - 1] };
 }
 
-function addFurniture(content, plan, toLocal, palette, shadowMaterial) {
+function fixturePlacements(plan, toLocal) {
   const counters = plan.fixtures.filter(fixture => COUNTER_PATTERN.test(fixture.name));
-  for (const fixture of plan.fixtures) {
+  return plan.fixtures.map(fixture => {
     const frame = fixtureFrame(fixture, plan.walls, plan.wallThickness);
     const [x, z] = toLocal(frame.center);
-    const options = COUNTER_PATTERN.test(fixture.name) ? counterOptions(fixture, counters) : undefined;
+    const options = COUNTER_PATTERN.test(fixture.name) ? counterOptions(fixture, counters) : {};
+    return { fixture, frame, x, z, options };
+  });
+}
+
+function addFurniture(content, plan, toLocal, palette, shadowMaterial) {
+  for (const { fixture, frame, x, z, options } of fixturePlacements(plan, toLocal)) {
     const piece = buildFurniture(fixture, frame, palette, options);
     piece.position.set(x, 0, z);
     piece.rotation.y = frame.yaw;
     content.add(piece);
+    if (!shadowMaterial) continue;
     addShadow(content, shadowMaterial, {
       x,
       y: SHADOW_LIFT,
@@ -228,34 +264,107 @@ function mergeByMaterial(root) {
   });
 }
 
-export function buildPlanGroup(plan) {
-  const group = new THREE.Group();
-  group.name = plan.id;
-  group.userData = { planId: plan.id };
-
-  const offsetX = plan.footprint.w / 2;
-  const offsetZ = plan.footprint.d / 2;
-  const toLocal = ([x, z]) => [x - offsetX, z - offsetZ];
+function createPlanMaterials(plan) {
   const palette = createPalette();
-  const furnitureShadow = createShadowMaterial(FURNITURE_SHADOW_OPACITY);
-  const planShadow = createShadowMaterial(PLAN_SHADOW_OPACITY);
+  const floors = plan.rooms.map((room, index) => createFloorMaterial(room, `floor-${index}`));
+  const byName = new Map([...Object.values(palette), ...floors].map(material => [material.name, material]));
+  return { palette, floors, byName };
+}
 
-  const content = new THREE.Group();
-  content.position.y = FLOOR_THICKNESS;
-  addShadow(content, planShadow, {
+function addPlanShadow(parent, plan) {
+  addShadow(parent, createShadowMaterial(PLAN_SHADOW_OPACITY), {
     x: 0,
-    y: -FLOOR_THICKNESS + 0.001,
+    y: 0.001,
     z: 0,
     width: plan.footprint.w + PLAN_SHADOW_MARGIN,
     depth: plan.footprint.d + PLAN_SHADOW_MARGIN
   });
-  addFloors(content, plan, toLocal);
+}
+
+const planToLocal = plan => ([x, z]) => [x - plan.footprint.w / 2, z - plan.footprint.d / 2];
+
+function buildContent(plan, { palette, floors }, { furniture = true, furnitureShadows = false } = {}) {
+  const toLocal = planToLocal(plan);
+  const content = new THREE.Group();
+  content.position.y = FLOOR_THICKNESS;
+  addFloors(content, plan, toLocal, floors);
   addWalls(content, plan, toLocal, palette);
   addWindows(content, plan, toLocal, palette);
   addDoors(content, plan, toLocal, palette);
-  addFurniture(content, plan, toLocal, palette, furnitureShadow);
+  if (furniture) addFurniture(content, plan, toLocal, palette, furnitureShadows ? createShadowMaterial(FURNITURE_SHADOW_OPACITY) : null);
+  return content;
+}
 
-  group.add(...mergeByMaterial(content));
+// Input for the offline light bake (tools/bake.mjs): the room shell merged by named material, and where each
+// piece of furniture goes, for Blender to model (tools/furniture.py). Positions are in the plan group's frame,
+// meters, y up; each piece's local -z is its back.
+export function buildBakeSource(plan) {
+  const materials = createPlanMaterials(plan);
+  const meshes = mergeByMaterial(buildContent(plan, materials, { furniture: false }));
+  const furniture = fixturePlacements(plan, planToLocal(plan)).map(({ fixture, frame, x, z, options }) => ({
+    name: fixture.name,
+    kind: furnitureKind(fixture.name),
+    position: [x, FLOOR_THICKNESS, z],
+    yaw: frame.yaw,
+    size: { width: frame.width, depth: frame.depth, height: fixture.h },
+    options
+  }));
+  return { meshes, furniture, materials };
+}
+
+// Lightmapped surfaces get their indirect light from the bake only; the environment still supplies reflections.
+const BAKED_LIGHTS_CHUNK = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');
+
+function useBakedLight(material, { lightMap, intensity }) {
+  material.lightMap = lightMap;
+  material.lightMapIntensity = intensity;
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_maps>', BAKED_LIGHTS_CHUNK);
+  };
+  material.customProgramCacheKey = () => 'baked-light';
+}
+
+// The bake lays out the first UV set in tiles of each material's surface texture (tools/bake_lightmap.py).
+function useSurface(material, surfaces) {
+  const textures = surfaces?.get(material.userData.surface?.set);
+  if (!textures) return;
+  material.map = textures.map;
+  material.normalMap = textures.normalMap;
+  material.roughnessMap = textures.roughnessMap;
+}
+
+function addBakedMeshes(group, baked, { byName, palette }) {
+  baked.scene.updateMatrixWorld(true);
+  const lit = new Set();
+  baked.scene.traverse(object => {
+    if (!object.isMesh) return;
+    const material = byName.get(object.material.name) ?? palette.painted;
+    if (material.userData.role !== 'glass' && !lit.has(material)) {
+      useBakedLight(material, baked);
+      useSurface(material, baked.surfaces);
+      lit.add(material);
+    }
+    const mesh = new THREE.Mesh(object.geometry, material);
+    mesh.applyMatrix4(object.matrixWorld);
+    group.add(mesh);
+  });
+}
+
+// `baked` comes from loadBakedPlan (bakedPlans.js); without it the plan is built and lit in real time.
+export function buildPlanGroup(plan, baked = null) {
+  const group = new THREE.Group();
+  group.name = plan.id;
+  group.userData = { planId: plan.id, baked: Boolean(baked) };
+  const materials = createPlanMaterials(plan);
+
+  const shadow = new THREE.Group();
+  addPlanShadow(shadow, plan);
+  if (baked) {
+    group.add(...mergeByMaterial(shadow));
+    addBakedMeshes(group, baked, materials);
+  } else {
+    group.add(...mergeByMaterial(shadow), ...mergeByMaterial(buildContent(plan, materials, { furnitureShadows: true })));
+  }
   group.add(createLabelSprite(plan));
   return group;
 }
@@ -265,7 +374,14 @@ export function cloneGroupWithOwnMaterials(group) {
   const copies = new Map();
   clone.traverse(object => {
     if (!object.material) return;
-    if (!copies.has(object.material)) copies.set(object.material, object.material.clone());
+    if (!copies.has(object.material)) {
+      const copy = object.material.clone();
+      if (Object.hasOwn(object.material, 'onBeforeCompile')) {
+        copy.onBeforeCompile = object.material.onBeforeCompile;
+        copy.customProgramCacheKey = object.material.customProgramCacheKey;
+      }
+      copies.set(object.material, copy);
+    }
     object.material = copies.get(object.material);
   });
   return clone;
@@ -295,10 +411,15 @@ export function setVisualState(group, state) {
   });
 }
 
+// Leaves textures marked shared (the baked plans' surface textures and lightmaps) for the next plan that uses them.
 export function disposeGroupMaterials(group) {
+  const disposeOwn = texture => {
+    if (texture && !texture.userData.shared) texture.dispose();
+  };
   group.traverse(object => {
-    object.material?.map?.dispose();
-    object.material?.alphaMap?.dispose();
-    object.material?.dispose();
+    const material = object.material;
+    if (!material) return;
+    [material.map, material.alphaMap, material.bumpMap, material.normalMap, material.roughnessMap].forEach(disposeOwn);
+    material.dispose();
   });
 }

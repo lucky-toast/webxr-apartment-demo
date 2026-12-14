@@ -1,0 +1,23 @@
+{
+  "wood": {
+    "roughness": true
+  },
+  "upholstery": {
+    "roughness": false
+  },
+  "linen": {
+    "roughness": false
+  },
+  "rug": {
+    "roughness": false
+  },
+  "stone": {
+    "roughness": true
+  },
+  "terracotta": {
+    "roughness": false
+  },
+  "plaster": {
+    "roughness": false
+  }
+}

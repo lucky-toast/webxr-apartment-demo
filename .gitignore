@@ -1,1 +1,3 @@
 node_modules/
+.bake-cache/
+__pycache__/

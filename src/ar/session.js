@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { addLighting } from '../lighting.js';
+import { addLighting, configureRenderer } from '../lighting.js';
+import { loadBakedPlan } from '../bakedPlans.js';
 import { createOverlay } from './overlay.js';
 import { createPlacement } from './placement.js';
 import { createScanTracker, isHorizontalSurface } from './tracking.js';
@@ -16,13 +17,14 @@ function getRenderer() {
     sharedRenderer.setPixelRatio(window.devicePixelRatio);
     sharedRenderer.xr.enabled = true;
     sharedRenderer.xr.setReferenceSpaceType('local');
+    configureRenderer(sharedRenderer);
   }
   return sharedRenderer;
 }
 
-function createScene(renderer) {
+function createScene(renderer, { baked }) {
   const scene = new THREE.Scene();
-  addLighting(scene, renderer);
+  addLighting(scene, renderer, { baked });
   return scene;
 }
 
@@ -58,6 +60,8 @@ function chooseHint({ scan, placement }) {
 }
 
 export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd }) {
+  // Start fetching baked lighting now, but request the session first: it must run inside the tap's user activation.
+  const bakedLoad = Promise.all(plans.map(loadBakedPlan));
   const session = await navigator.xr.requestSession('immersive-ar', {
     requiredFeatures: ['hit-test', 'local'],
     optionalFeatures: ['anchors', 'dom-overlay'],
@@ -65,7 +69,8 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
   });
 
   const renderer = getRenderer();
-  const scene = createScene(renderer);
+  const bakedPlans = await bakedLoad;
+  const scene = createScene(renderer, { baked: bakedPlans.every(Boolean) });
   const camera = new THREE.PerspectiveCamera();
   const overlay = createOverlay(overlayRoot);
   const tracker = createScanTracker();
@@ -93,7 +98,7 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
     hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
 
     const anchorsAvailable = anchorsAreAvailable(session);
-    placement = createPlacement({ scene, plans, overlay, referenceSpace, anchorsAvailable, initialPlanId });
+    placement = createPlacement({ scene, plans, bakedPlans, overlay, referenceSpace, anchorsAvailable, initialPlanId });
     if (!anchorsAvailable) overlay.setNotice(DRIFT_NOTICE);
   } catch (error) {
     await session.end().catch(() => {});

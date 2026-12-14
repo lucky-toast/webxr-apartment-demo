@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { PLAN_URLS, describePlan, formatArea, loadPlans, roomsArea, toSquareFeet, validatePlan, withArea } from '../src/plans.js';
+import { PLAN_URLS, describePlan, formatArea, loadPlans, planSignature, roomsArea, toSquareFeet, validatePlan, withArea } from '../src/plans.js';
 
 const readLocal = async url => {
   const text = await readFile(new URL(`../${url}`, import.meta.url), 'utf8');
@@ -56,4 +56,19 @@ test('withArea does not mutate its input', async () => {
   delete raw.areaSqFt;
   withArea(raw);
   assert.equal('areaM2' in raw, false);
+});
+
+test('planSignature follows the geometry and ignores names and computed areas', async () => {
+  const [studio] = await loadPlans(PLAN_URLS, readLocal);
+  assert.match(planSignature(studio), /^[0-9a-f]{8}$/);
+  assert.equal(planSignature({ ...studio, name: 'Renamed', areaM2: 0 }), planSignature(studio));
+  const movedSofa = { ...studio, fixtures: studio.fixtures.map(fixture => (fixture.name === 'Sofa' ? { ...fixture, z: fixture.z + 0.1 } : fixture)) };
+  assert.notEqual(planSignature(movedSofa), planSignature(studio));
+});
+
+test('baked lighting matches the current floor plans (run npm run bake after editing a plan)', async () => {
+  for (const plan of await loadPlans(PLAN_URLS, readLocal)) {
+    const meta = JSON.parse(await readFile(new URL(`../baked/${plan.id}.json`, import.meta.url), 'utf8'));
+    assert.equal(meta.signature, planSignature(plan), plan.id);
+  }
 });

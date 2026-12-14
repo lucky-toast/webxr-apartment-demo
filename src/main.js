@@ -81,6 +81,7 @@ function wirePreviewToggle(card, plan) {
   const flatView = card.querySelector('.plan-2d');
   const solidView = card.querySelector('.plan-3d');
   let preview = null;
+  let previewRequest = 0;
 
   toggle.addEventListener('click', async () => {
     const wantsSolid = toggle.getAttribute('aria-pressed') !== 'true';
@@ -92,10 +93,13 @@ function wirePreviewToggle(card, plan) {
 
     preview?.dispose();
     preview = null;
+    const request = ++previewRequest;
     if (!wantsSolid) return;
     try {
       const { createPreview } = await import('./preview3d.js');
-      if (toggle.getAttribute('aria-pressed') === 'true') preview = createPreview(solidView, plan);
+      const created = await createPreview(solidView, plan);
+      if (request === previewRequest) preview = created;
+      else created.dispose();
     } catch (error) {
       solidView.textContent = `3D preview unavailable: ${error.message}`;
     }

@@ -49,9 +49,9 @@ function createMount(template) {
   return { pivot, model };
 }
 
-export function createPlacement({ scene, plans, overlay, referenceSpace, anchorsAvailable, initialPlanId }) {
-  const entries = plans.map(plan => {
-    const template = buildPlanGroup(plan);
+export function createPlacement({ scene, plans, bakedPlans = [], overlay, referenceSpace, anchorsAvailable, initialPlanId }) {
+  const entries = plans.map((plan, index) => {
+    const template = buildPlanGroup(plan, bakedPlans[index] ?? null);
     const ghost = createMount(template);
     ghost.pivot.visible = false;
     setVisualState(ghost.model, 'ghost');

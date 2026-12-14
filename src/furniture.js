@@ -231,25 +231,30 @@ function genericFixture(build, { width, depth, height }, palette) {
   build.soft(palette.painted, [0, height / 2, 0], [width, height, depth], undefined, 0.1);
 }
 
+// Kind names are shared with tools/furniture.py, which models the same kinds in Blender for the bake.
 const BUILDERS = [
-  [/bed/i, bed],
-  [/sofa|couch/i, sofa],
-  [/counter/i, counter],
-  [/fridge|refrigerator/i, fridge],
-  [/table/i, diningTable],
-  [/wardrobe|closet|dresser/i, wardrobe],
-  [/tub|bath/i, tub],
-  [/toilet|wc/i, toilet],
-  [/vanity|sink/i, vanity],
-  [/washer|dryer|laundry/i, washerDryer]
+  ['bed', /bed/i, bed],
+  ['sofa', /sofa|couch/i, sofa],
+  ['counter', /counter/i, counter],
+  ['fridge', /fridge|refrigerator/i, fridge],
+  ['diningTable', /table/i, diningTable],
+  ['wardrobe', /wardrobe|closet|dresser/i, wardrobe],
+  ['tub', /tub|bath/i, tub],
+  ['toilet', /toilet|wc/i, toilet],
+  ['vanity', /vanity|sink/i, vanity],
+  ['washerDryer', /washer|dryer|laundry/i, washerDryer]
 ];
+
+const builderFor = name => BUILDERS.find(([, pattern]) => pattern.test(name));
+
+export const furnitureKind = name => builderFor(name)?.[0] ?? 'generic';
 
 export function buildFurniture(fixture, frame, palette, options) {
   const group = new THREE.Group();
   group.name = fixture.name;
   const build = createBuilder(group);
   const size = { width: frame.width, depth: frame.depth, height: fixture.h };
-  const builder = BUILDERS.find(([pattern]) => pattern.test(fixture.name))?.[1] ?? genericFixture;
+  const builder = builderFor(fixture.name)?.[2] ?? genericFixture;
   builder(build, size, palette, options);
   return group;
 }
