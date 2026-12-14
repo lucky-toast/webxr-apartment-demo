@@ -78,3 +78,25 @@ body:not([data-ar="supported"]) .ar-only { display: none; }
 }
 
 .plan-2d[hidden] { display: none; }
+
+.ar-overlay {
+  position: fixed; inset: 0; z-index: 10; visibility: hidden; pointer-events: none;
+  background: transparent; color: #fff; font-family: inherit;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.ar-overlay.is-active { visibility: visible; }
+.ar-overlay [hidden] { display: none; }
+.ar-overlay button { font: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+.ar-exit {
+  position: absolute; top: 16px; right: 16px; min-height: 52px; padding: 0 24px; pointer-events: auto;
+  border: 0; border-radius: 999px; background: rgb(20 26 23 / 78%); color: #fff; font-size: 1.05rem; font-weight: 700;
+  backdrop-filter: blur(6px);
+}
+.ar-hint, .ar-toast, .ar-notice {
+  position: absolute; left: 16px; margin: 0; padding: 14px 18px; border-radius: 16px; line-height: 1.35;
+  background: rgb(20 26 23 / 78%); backdrop-filter: blur(6px); text-align: center; font-size: 1.05rem; font-weight: 600;
+}
+.ar-hint { top: 84px; right: 16px; }
+.ar-notice { top: 16px; right: 140px; font-size: 0.85rem; font-weight: 500; padding: 10px 14px; background: rgb(122 72 8 / 85%); text-align: left; }
+.ar-toast { top: 50%; right: 16px; transform: translateY(-50%); background: rgb(160 38 27 / 90%); }
