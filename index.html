@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#3f6b5a">
+  <title>Juniper Court — Floor plans you can place on your table</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="src/main.js"></script>
+</head>
+<body data-ar="checking">
+  <header class="site-header">
+    <a class="brand" href="./" aria-label="Juniper Court home">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 8v12h6v-6h4v6h6V8z" fill="currentColor"/></svg>
+      Juniper Court
+    </a>
+    <button class="button button-primary ar-only" id="open-ar" type="button">Open AR view</button>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">Apartments for rent</p>
+      <h1>Walk the floor plan before you walk in.</h1>
+      <p class="lead">Pin each home to your kitchen table at 1:25 scale and compare layouts side by side.</p>
+      <p class="ar-status" id="ar-status" role="status" hidden></p>
+    </section>
+
+    <section class="plans" id="plans" aria-label="Floor plans" aria-busy="true"></section>
+    <p class="load-error" id="load-error" role="alert" hidden></p>
+  </main>
+
+  <footer class="site-footer">
+    <p>Juniper Court is a fictional community. This page is a prototype of a 3D-native browser where every site is a box in your room.</p>
+  </footer>
+</body>
+</html>
