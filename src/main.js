@@ -57,6 +57,8 @@ function createPlanCard(plan) {
   card.innerHTML = `
     <div class="plan-visual">
       <div class="plan-2d">${planToSvg(plan)}</div>
+      <div class="plan-3d" hidden></div>
+      <button class="view-toggle" type="button" aria-pressed="false" aria-label="Show 3D preview">3D</button>
     </div>
     <div class="plan-body">
       <div>
@@ -70,7 +72,34 @@ function createPlanCard(plan) {
   card.querySelector('.plan-subtitle').textContent = subtitle;
   card.querySelector('.plan-area').textContent = formatArea(plan);
   card.querySelector('.ar-only').addEventListener('click', () => startAr(plan.id));
+  wirePreviewToggle(card, plan);
   return card;
+}
+
+function wirePreviewToggle(card, plan) {
+  const toggle = card.querySelector('.view-toggle');
+  const flatView = card.querySelector('.plan-2d');
+  const solidView = card.querySelector('.plan-3d');
+  let preview = null;
+
+  toggle.addEventListener('click', async () => {
+    const wantsSolid = toggle.getAttribute('aria-pressed') !== 'true';
+    toggle.setAttribute('aria-pressed', String(wantsSolid));
+    toggle.textContent = wantsSolid ? '2D' : '3D';
+    toggle.setAttribute('aria-label', wantsSolid ? 'Show 2D plan' : 'Show 3D preview');
+    flatView.hidden = wantsSolid;
+    solidView.hidden = !wantsSolid;
+
+    preview?.dispose();
+    preview = null;
+    if (!wantsSolid) return;
+    try {
+      const { createPreview } = await import('./preview3d.js');
+      if (toggle.getAttribute('aria-pressed') === 'true') preview = createPreview(solidView, plan);
+    } catch (error) {
+      solidView.textContent = `3D preview unavailable: ${error.message}`;
+    }
+  });
 }
 
 function createLegend() {

@@ -76,3 +76,5 @@ body:not([data-ar="supported"]) .ar-only { display: none; }
   .plan-body { flex-direction: column; align-items: stretch; }
   .plan-body .button { width: 100%; }
 }
+
+.plan-2d[hidden] { display: none; }
