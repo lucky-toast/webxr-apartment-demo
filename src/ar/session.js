@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addLighting } from '../lighting.js';
 import { createOverlay } from './overlay.js';
 import { createPlacement } from './placement.js';
 import { createScanTracker, isHorizontalSurface } from './tracking.js';
@@ -19,12 +20,9 @@ function getRenderer() {
   return sharedRenderer;
 }
 
-function createScene() {
+function createScene(renderer) {
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xb4bec8, 2.2));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
-  sun.position.set(1.5, 4, 2);
-  scene.add(sun);
+  addLighting(scene, renderer);
   return scene;
 }
 
@@ -67,7 +65,7 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
   });
 
   const renderer = getRenderer();
-  const scene = createScene();
+  const scene = createScene(renderer);
   const camera = new THREE.PerspectiveCamera();
   const overlay = createOverlay(overlayRoot);
   const tracker = createScanTracker();

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildPlanGroup } from './planMesh.js';
+import { addLighting } from './lighting.js';
 
 export function createPreview(container, plan) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -8,10 +9,7 @@ export function createPreview(container, plan) {
   container.append(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xb4bec8, 2.4));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.2);
-  sun.position.set(4, 9, -3);
-  scene.add(sun);
+  addLighting(scene, renderer);
   scene.add(buildPlanGroup(plan));
 
   const { w, d } = plan.footprint;
