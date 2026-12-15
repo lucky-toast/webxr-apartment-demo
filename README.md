@@ -22,6 +22,10 @@ BLENDER="path/to/blender" npm run bake            # every plan, or: npm run bake
 
 It was built with Blender 5.3 (the Microsoft Store install is reachable as `%LOCALAPPDATA%\Microsoft\WindowsApps\blender-launcher.exe`) and takes about a minute per plan on a GPU. `--samples 256` makes a quicker draft. Sun and sky settings live at the top of `tools/bake_lightmap.py`.
 
+## Hand input
+
+The AR session asks for the optional `hand-tracking` feature. Where the browser has tracked hands, a pinch acts like a tap (it places the armed plan, or selects the placed plan its ray points at), and pushing an index fingertip into a placed plan selects it (`src/ar/hands.js`). On phones nothing changes: touch works as before.
+
 ## Run it
 
 - Local: run `npx serve . -l 8080`, then `adb reverse tcp:8080 tcp:8080`, and open http://localhost:8080 in Chrome on the phone.

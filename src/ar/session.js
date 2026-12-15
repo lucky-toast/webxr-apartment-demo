@@ -49,11 +49,11 @@ function chooseHint({ scan, placement }) {
   const planName = placement.armedPlan?.name;
   switch (placement.status) {
     case 'ready':
-      return `Tap to place ${planName}`;
+      return placement.handsTracked ? `Pinch to place ${planName}, or poke a plan to select it` : `Tap to place ${planName}`;
     case 'blocked':
       return 'Too close to another plan: move it away';
     case 'complete':
-      return 'All plans placed: tap one to adjust it';
+      return placement.handsTracked ? 'All plans placed: poke or pinch one to adjust it' : 'All plans placed: tap one to adjust it';
     default:
       return `Aim at a flat surface to place ${planName}`;
   }
@@ -64,7 +64,7 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
   const bakedLoad = Promise.all(plans.map(loadBakedPlan));
   const session = await navigator.xr.requestSession('immersive-ar', {
     requiredFeatures: ['hit-test', 'local'],
-    optionalFeatures: ['anchors', 'dom-overlay'],
+    optionalFeatures: ['anchors', 'dom-overlay', 'hand-tracking'],
     domOverlay: { root: overlayRoot }
   });
 

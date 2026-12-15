@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildPlanGroup, cloneGroupWithOwnMaterials, disposeGroupMaterials, setVisualState } from '../planMesh.js';
 import { PLACEMENT_MARGIN, createFootprint, footprintsOverlap, yawFacingEntry } from '../footprint.js';
+import { POKE_JOINT, POKE_RELEASE_MARGIN, createPokeTracker, isInsideBox } from './hands.js';
 
 export const TABLETOP_SCALE = 1 / 25;
 
@@ -26,6 +27,11 @@ function createHitMesh({ footprint, ceilingHeight }) {
   );
   mesh.position.y = ceilingHeight / 2;
   return mesh;
+}
+
+// The poke target matches the invisible hit box, in the plan's own (unscaled) units.
+function pokeBoxFor({ footprint, ceilingHeight }) {
+  return { halfWidth: (footprint.w + HIT_PADDING) / 2, height: ceilingHeight, halfDepth: (footprint.d + HIT_PADDING) / 2 };
 }
 
 function createReservedSpaceMarker({ footprint }) {
@@ -64,6 +70,9 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
   const raycaster = new THREE.Raycaster();
   const rayOrientation = new THREE.Quaternion();
   const placedByPlanId = new Map();
+  const pokes = createPokeTracker();
+  const fingertipLocal = new THREE.Vector3();
+  let handsTracked = false;
   let selectedPlanId = null;
   let armedPlanId = (plans.find(plan => plan.id === initialPlanId) ?? plans[0]).id;
   let status = 'searching';
@@ -150,7 +159,18 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
     pivot.position.copy(position);
     pivot.rotation.y = yaw;
     scene.add(pivot);
-    const placed = { plan: entry.plan, pivot, model, hitMesh, reservedSpaceMarker, yaw, hidden: false, anchor: null, removed: false };
+    const placed = {
+      plan: entry.plan,
+      pivot,
+      model,
+      hitMesh,
+      pokeBox: pokeBoxFor(entry.plan),
+      reservedSpaceMarker,
+      yaw,
+      hidden: false,
+      anchor: null,
+      removed: false
+    };
     placedByPlanId.set(entry.plan.id, placed);
     armedPlanId = nextUnplacedPlanId(entry.plan.id);
     refreshPicker();
@@ -169,6 +189,45 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
     const placedModels = [...placedByPlanId.values()];
     const [closest] = raycaster.intersectObjects(placedModels.map(placed => placed.hitMesh), false);
     return closest ? placedModels.find(placed => placed.hitMesh === closest.object) : null;
+  }
+
+  function fingertipInside(placed, fingertip, margin) {
+    fingertipLocal.set(fingertip.x, fingertip.y, fingertip.z);
+    placed.pivot.worldToLocal(fingertipLocal);
+    return isInsideBox(fingertipLocal, placed.pokeBox, margin / TABLETOP_SCALE);
+  }
+
+  // Selects a placed plan when an index fingertip pushes into it (needs the 'hand-tracking' feature).
+  function handlePokes(frame) {
+    const trackedHands = new Set();
+    const placedModels = [...placedByPlanId.values()];
+    let matricesFresh = false;
+
+    for (const source of frame.session.inputSources) {
+      const joint = source.hand?.get(POKE_JOINT);
+      const pose = joint && frame.getJointPose?.(joint, referenceSpace);
+      if (!pose) continue;
+      trackedHands.add(source.handedness);
+      if (!placedModels.length) continue;
+      if (!matricesFresh) {
+        scene.updateMatrixWorld(true);
+        matricesFresh = true;
+      }
+
+      const fingertip = pose.transform.position;
+      const touched = placedModels.find(placed => fingertipInside(placed, fingertip, 0));
+      const poked = pokes.update(source.handedness, {
+        insideId: touched?.plan.id ?? null,
+        stillNear: planId => {
+          const held = placedByPlanId.get(planId);
+          return Boolean(held) && fingertipInside(held, fingertip, POKE_RELEASE_MARGIN);
+        }
+      });
+      if (poked) selectPlan(poked);
+    }
+
+    pokes.retain(trackedHands);
+    handsTracked = trackedHands.size > 0;
   }
 
   function selectedPlacedModel() {
@@ -217,6 +276,7 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
     if (!placed) return;
     discardPlaced(placed);
     placedByPlanId.delete(placed.plan.id);
+    pokes.forgetTarget(placed.plan.id);
     selectedPlanId = null;
     armedPlanId ??= placed.plan.id;
     refreshPicker();
@@ -261,12 +321,16 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
     get status() {
       return status;
     },
+    get handsTracked() {
+      return handsTracked;
+    },
     get armedPlan() {
       return armedPlanId ? entryFor(armedPlanId).plan : null;
     },
 
     update(frame, { hitResult, viewerPosition, canPlace }) {
       followAnchors(frame);
+      if (!xrReleased) handlePokes(frame);
       entries.forEach(entry => {
         entry.ghost.pivot.visible = false;
       });
