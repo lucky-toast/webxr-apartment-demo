@@ -42,8 +42,23 @@ export function palmDistance(rays, worldLandmarks) {
   return Number.isFinite(best) ? best : null;
 }
 
-// MediaPipe's world landmarks put larger z farther from the camera, relative to the hand's center.
-export function fingertipDistance(palm, worldLandmarks) {
+// Distance from the camera to every landmark. MediaPipe's world landmarks put larger z farther
+// from the camera, relative to the hand's center.
+export function landmarkDistances(palm, worldLandmarks) {
   const palmZ = PALM_LANDMARKS.reduce((sum, index) => sum + worldLandmarks[index].z, 0) / PALM_LANDMARKS.length;
-  return Math.max(MIN_FINGERTIP_DISTANCE, palm + worldLandmarks[INDEX_TIP].z - palmZ);
+  return worldLandmarks.map(point => Math.max(MIN_FINGERTIP_DISTANCE, palm + point.z - palmZ));
 }
+
+export const fingertipDistance = (palm, worldLandmarks) => landmarkDistances(palm, worldLandmarks)[INDEX_TIP];
+
+// Pairs of landmarks joined by a bone, as MediaPipe numbers them.
+export const HAND_BONES = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [9, 10], [10, 11], [11, 12],
+  [13, 14], [14, 15], [15, 16],
+  [0, 17], [17, 18], [18, 19], [19, 20],
+  [5, 9], [9, 13], [13, 17]
+];
+// The outline of the palm, filled in as one flat piece.
+export const PALM_OUTLINE = [0, 1, 2, 5, 9, 13, 17];

@@ -14,6 +14,7 @@ export function createOverlay(root) {
   const exitButton = root.querySelector('.ar-exit');
   const picker = root.querySelector('.ar-picker');
   const actionBar = root.querySelector('.ar-actions');
+  const handStatus = root.querySelector('.ar-hand-status');
   const visibilityButton = actionBar.querySelector('[data-action="toggle-visibility"]');
   let toastTimer = null;
   // The overlay's elements outlive each AR session: dispose() removes this session's listeners from them.
@@ -71,6 +72,11 @@ export function createOverlay(root) {
     hideActions() {
       actionBar.hidden = true;
     },
+    setHandStatus(text, found = false) {
+      if (handStatus.textContent !== text) handStatus.textContent = text;
+      handStatus.hidden = !text;
+      handStatus.dataset.found = String(found);
+    },
     setNotice(text) {
       notice.textContent = text;
       notice.hidden = !text;
@@ -91,6 +97,8 @@ export function createOverlay(root) {
       notice.hidden = true;
       hint.hidden = true;
       hint.textContent = '';
+      handStatus.hidden = true;
+      handStatus.textContent = '';
     }
   };
 }
