@@ -73,6 +73,7 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
   const pokes = createPokeTracker();
   const fingertipLocal = new THREE.Vector3();
   let handsTracked = false;
+  let fingertipTouching = false;
   let selectedPlanId = null;
   let armedPlanId = (plans.find(plan => plan.id === initialPlanId) ?? plans[0]).id;
   let status = 'searching';
@@ -197,37 +198,38 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
     return isInsideBox(fingertipLocal, placed.pokeBox, margin / TABLETOP_SCALE);
   }
 
-  // Selects a placed plan when an index fingertip pushes into it (needs the 'hand-tracking' feature).
-  function handlePokes(frame) {
-    const trackedHands = new Set();
-    const placedModels = [...placedByPlanId.values()];
-    let matricesFresh = false;
-
+  // Index fingertips of WebXR tracked hands (needs the 'hand-tracking' feature).
+  function xrFingertips(frame) {
+    const fingertips = [];
     for (const source of frame.session.inputSources) {
       const joint = source.hand?.get(POKE_JOINT);
       const pose = joint && frame.getJointPose?.(joint, referenceSpace);
-      if (!pose) continue;
-      trackedHands.add(source.handedness);
-      if (!placedModels.length) continue;
-      if (!matricesFresh) {
-        scene.updateMatrixWorld(true);
-        matricesFresh = true;
-      }
+      if (pose) fingertips.push({ hand: source.handedness, position: pose.transform.position, tolerance: 0 });
+    }
+    return fingertips;
+  }
 
-      const fingertip = pose.transform.position;
-      const touched = placedModels.find(placed => fingertipInside(placed, fingertip, 0));
-      const poked = pokes.update(source.handedness, {
+  // Selects a placed plan when a fingertip pushes into it. Returns whether any fingertip is touching a plan.
+  function handlePokes(fingertips) {
+    const placedModels = [...placedByPlanId.values()];
+    let touching = false;
+    if (placedModels.length && fingertips.length) scene.updateMatrixWorld(true);
+
+    for (const { hand, position, tolerance } of fingertips) {
+      const touched = placedModels.find(placed => fingertipInside(placed, position, tolerance));
+      touching ||= Boolean(touched);
+      const poked = pokes.update(hand, {
         insideId: touched?.plan.id ?? null,
         stillNear: planId => {
           const held = placedByPlanId.get(planId);
-          return Boolean(held) && fingertipInside(held, fingertip, POKE_RELEASE_MARGIN);
+          return Boolean(held) && fingertipInside(held, position, tolerance + POKE_RELEASE_MARGIN);
         }
       });
       if (poked) selectPlan(poked);
     }
 
-    pokes.retain(trackedHands);
-    handsTracked = trackedHands.size > 0;
+    pokes.retain(new Set(fingertips.map(fingertip => fingertip.hand)));
+    return touching;
   }
 
   function selectedPlacedModel() {
@@ -321,6 +323,9 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
     get status() {
       return status;
     },
+    get fingertipTouching() {
+      return fingertipTouching;
+    },
     get handsTracked() {
       return handsTracked;
     },
@@ -328,9 +333,13 @@ export function createPlacement({ scene, plans, bakedPlans = [], overlay, refere
       return armedPlanId ? entryFor(armedPlanId).plan : null;
     },
 
-    update(frame, { hitResult, viewerPosition, canPlace }) {
+    update(frame, { hitResult, viewerPosition, canPlace, extraFingertips = [] }) {
       followAnchors(frame);
-      if (!xrReleased) handlePokes(frame);
+      if (!xrReleased) {
+        const handFingertips = xrFingertips(frame);
+        handsTracked = handFingertips.length > 0;
+        fingertipTouching = handlePokes([...handFingertips, ...extraFingertips]);
+      }
       entries.forEach(entry => {
         entry.ghost.pivot.visible = false;
       });
