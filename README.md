@@ -28,6 +28,10 @@ The AR session asks for the optional `hand-tracking` feature. Where the browser 
 
 Phones have no WebXR hand tracking, so there is an experimental camera mode: open the page with `?hands=camera` (for example http://localhost:8080/?hands=camera). The session then asks for WebXR Raw Camera Access (Chrome shows a camera prompt), and MediaPipe's hand landmarker, loaded from jsDelivr and Google's model storage, finds your free hand in the rear camera image (`src/ar/cameraHands.js`). How far away the fingertip is comes from the hand's apparent size (`src/ar/cameraHandMath.js`), so it is approximate: a dot marks where the site thinks your fingertip is and turns green while it touches a plan, and a status line at the bottom says whether a hand is seen and how far away. The detected hand also hides the plans behind it, so your real hand shows in front of them. Touching a placed plan selects it; placing still uses a tap.
 
+## Real-world occlusion (experimental)
+
+Open the page with `?occlusion=depth` to have real things in front of a plan (your hand, a mug, the table's edge) hide it. The session then asks for WebXR depth sensing (ARCore Depth on Android), which gives a distance for each point of the camera view; before the scene draws, those distances go into the depth buffer, so plan pixels behind the real world are not drawn (`src/ar/depthOcclusion.js`). The depth image is coarse, so edges look blocky. `?occlusion=depth-debug` also tints the view by measured distance (red near, blue far) to check that it lines up. The status line at the bottom says whether the phone granted depth. It combines with `?hands=camera` (`?hands=camera&occlusion=depth`).
+
 ## Run it
 
 - Local: run `npx serve . -l 8080`, then `adb reverse tcp:8080 tcp:8080`, and open http://localhost:8080 in Chrome on the phone.

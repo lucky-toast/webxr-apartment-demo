@@ -17,6 +17,8 @@ export function createOverlay(root) {
   const handStatus = root.querySelector('.ar-hand-status');
   const visibilityButton = actionBar.querySelector('[data-action="toggle-visibility"]');
   let toastTimer = null;
+  // One short status per experimental feature (camera hands, depth), shown together on one line.
+  const statuses = new Map();
   // The overlay's elements outlive each AR session: dispose() removes this session's listeners from them.
   const listeners = new AbortController();
   const { signal } = listeners;
@@ -72,10 +74,13 @@ export function createOverlay(root) {
     hideActions() {
       actionBar.hidden = true;
     },
-    setHandStatus(text, found = false) {
-      if (handStatus.textContent !== text) handStatus.textContent = text;
-      handStatus.hidden = !text;
-      handStatus.dataset.found = String(found);
+    setStatus(source, text, ok = false) {
+      if (text) statuses.set(source, { text, ok });
+      else statuses.delete(source);
+      const line = [...statuses.values()].map(status => status.text).join(' · ');
+      if (handStatus.textContent !== line) handStatus.textContent = line;
+      handStatus.hidden = !line;
+      handStatus.dataset.found = String(statuses.size > 0 && [...statuses.values()].every(status => status.ok));
     },
     setNotice(text) {
       notice.textContent = text;
@@ -97,6 +102,7 @@ export function createOverlay(root) {
       notice.hidden = true;
       hint.hidden = true;
       hint.textContent = '';
+      statuses.clear();
       handStatus.hidden = true;
       handStatus.textContent = '';
     }
