@@ -4,6 +4,7 @@ import { loadBakedPlan } from '../bakedPlans.js';
 import { createOverlay } from './overlay.js';
 import { createPlacement } from './placement.js';
 import { createScanTracker, isHorizontalSurface } from './tracking.js';
+import { cameraAccessGranted, cameraHandsRequested, createCameraHands } from './cameraHands.js';
 
 const SCAN_HINT = 'Move your phone slowly left and right to scan the surface';
 const TRACKING_LOST_HINT = 'Tracking lost: move slowly';
@@ -49,11 +50,11 @@ function chooseHint({ scan, placement }) {
   const planName = placement.armedPlan?.name;
   switch (placement.status) {
     case 'ready':
-      return `Tap to place ${planName}`;
+      return placement.handsTracked ? `Pinch to place ${planName}, or poke a plan to select it` : `Tap to place ${planName}`;
     case 'blocked':
       return 'Too close to another plan: move it away';
     case 'complete':
-      return 'All plans placed: tap one to adjust it';
+      return placement.handsTracked ? 'All plans placed: poke or pinch one to adjust it' : 'All plans placed: tap one to adjust it';
     default:
       return `Aim at a flat surface to place ${planName}`;
   }
@@ -62,9 +63,10 @@ function chooseHint({ scan, placement }) {
 export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd }) {
   // Start fetching baked lighting now, but request the session first: it must run inside the tap's user activation.
   const bakedLoad = Promise.all(plans.map(loadBakedPlan));
+  const wantsCameraHands = cameraHandsRequested();
   const session = await navigator.xr.requestSession('immersive-ar', {
     requiredFeatures: ['hit-test', 'local'],
-    optionalFeatures: ['anchors', 'dom-overlay'],
+    optionalFeatures: ['anchors', 'dom-overlay', 'hand-tracking', ...(wantsCameraHands ? ['camera-access'] : [])],
     domOverlay: { root: overlayRoot }
   });
 
@@ -75,6 +77,7 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
   const overlay = createOverlay(overlayRoot);
   const tracker = createScanTracker();
   let placement = null;
+  let cameraHands = null;
   let hitTestSource = null;
   let referenceSpace = null;
 
@@ -99,6 +102,7 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
 
   const disposeScene = () => {
     try {
+      cameraHands?.dispose();
       placement?.dispose();
     } catch (error) {
       console.warn(`AR cleanup failed: ${error.message}`);
@@ -136,9 +140,28 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
     const anchorsAvailable = anchorsAreAvailable(session);
     placement = createPlacement({ scene, plans, bakedPlans, overlay, referenceSpace, anchorsAvailable, initialPlanId });
     if (!anchorsAvailable) overlay.setNotice(DRIFT_NOTICE);
+    if (wantsCameraHands) startCameraHands();
   } catch (error) {
     await endSession();
     throw error;
+  }
+
+  function startCameraHands() {
+    if (!cameraAccessGranted(session)) {
+      overlay.flash('Camera access not granted: hand tracking is off');
+      return;
+    }
+    cameraHands = createCameraHands({ renderer, scene });
+    overlay.flash('Loading hand tracking…');
+    cameraHands.load().then(
+      () => {
+        if (!ended) overlay.flash('Hand tracking on: touch a placed plan with your fingertip');
+      },
+      error => {
+        console.warn(`Hand tracking failed to load: ${error?.message ?? error}`);
+        if (!ended) overlay.flash('Hand tracking could not load');
+      }
+    );
   }
 
   overlay.on('exit', endSession);
@@ -146,7 +169,7 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
     if (!ended) placement.handleSelect(event);
   });
 
-  renderer.setAnimationLoop((_time, frame) => {
+  renderer.setAnimationLoop((time, frame) => {
     if (!frame || ended) return;
     const viewerPose = frame.getViewerPose(referenceSpace);
     const trackingLost = !viewerPose || viewerPose.emulatedPosition;
@@ -157,7 +180,14 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
       trackingLost
     });
 
-    placement.update(frame, { hitResult, viewerPosition: viewerPose?.transform.position ?? null, canPlace: scan.ready && !scan.trackingLost });
+    cameraHands?.update(time, viewerPose);
+    placement.update(frame, {
+      hitResult,
+      viewerPosition: viewerPose?.transform.position ?? null,
+      canPlace: scan.ready && !scan.trackingLost,
+      extraFingertips: cameraHands?.fingertips(time) ?? []
+    });
+    cameraHands?.setTouching(placement.fingertipTouching);
     overlay.setHint(chooseHint({ scan, placement }));
     renderer.render(scene, camera);
   });
