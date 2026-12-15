@@ -148,20 +148,17 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
 
   function startCameraHands() {
     if (!cameraAccessGranted(session)) {
-      overlay.flash('Camera access not granted: hand tracking is off');
+      overlay.setHandStatus('Hand tracking off: no camera access');
       return;
     }
-    cameraHands = createCameraHands({ renderer, scene });
-    overlay.flash('Loading hand tracking…');
-    cameraHands.load().then(
-      () => {
-        if (!ended) overlay.flash('Hand tracking on: touch a placed plan with your fingertip');
-      },
-      error => {
-        console.warn(`Hand tracking failed to load: ${error?.message ?? error}`);
-        if (!ended) overlay.flash('Hand tracking could not load');
+    cameraHands = createCameraHands({
+      renderer,
+      scene,
+      onStatus: (text, found) => {
+        if (!ended) overlay.setHandStatus(text, found);
       }
-    );
+    });
+    cameraHands.load().catch(error => console.warn(`Hand tracking failed to load: ${error?.message ?? error}`));
   }
 
   overlay.on('exit', endSession);

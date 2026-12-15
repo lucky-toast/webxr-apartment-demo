@@ -99,6 +99,11 @@ body:not([data-ar="supported"]) .ar-only { display: none; }
 }
 .ar-hint { top: 84px; right: 16px; }
 .ar-notice { top: 148px; right: 16px; font-size: 0.85rem; font-weight: 500; padding: 8px 14px; background: rgb(122 72 8 / 85%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-hand-status {
+  align-self: center; margin: 0; padding: 6px 14px; border-radius: 999px; font-size: 0.85rem; font-weight: 600;
+  background: rgb(20 26 23 / 78%); backdrop-filter: blur(6px);
+}
+.ar-hand-status[data-found="true"] { background: rgb(48 120 90 / 92%); }
 .ar-toast { top: 50%; right: 16px; transform: translateY(-50%); background: rgb(160 38 27 / 90%); }
 
 .ar-bottom { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 12px; }
