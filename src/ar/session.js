@@ -5,6 +5,7 @@ import { createOverlay } from './overlay.js';
 import { createPlacement } from './placement.js';
 import { createScanTracker, isHorizontalSurface } from './tracking.js';
 import { cameraAccessGranted, cameraHandsRequested, createCameraHands } from './cameraHands.js';
+import { DEPTH_SESSION_OPTIONS, createDepthOcclusion, depthOcclusionRequest, depthSupportProblem } from './depthOcclusion.js';
 
 const SCAN_HINT = 'Move your phone slowly left and right to scan the surface';
 const TRACKING_LOST_HINT = 'Tracking lost: move slowly';
@@ -64,10 +65,18 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
   // Start fetching baked lighting now, but request the session first: it must run inside the tap's user activation.
   const bakedLoad = Promise.all(plans.map(loadBakedPlan));
   const wantsCameraHands = cameraHandsRequested();
+  const depthRequest = depthOcclusionRequest();
   const session = await navigator.xr.requestSession('immersive-ar', {
     requiredFeatures: ['hit-test', 'local'],
-    optionalFeatures: ['anchors', 'dom-overlay', 'hand-tracking', ...(wantsCameraHands ? ['camera-access'] : [])],
-    domOverlay: { root: overlayRoot }
+    optionalFeatures: [
+      'anchors',
+      'dom-overlay',
+      'hand-tracking',
+      ...(wantsCameraHands ? ['camera-access'] : []),
+      ...(depthRequest ? ['depth-sensing'] : [])
+    ],
+    domOverlay: { root: overlayRoot },
+    ...(depthRequest ? DEPTH_SESSION_OPTIONS : {})
   });
 
   const renderer = getRenderer();
@@ -78,6 +87,8 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
   const tracker = createScanTracker();
   let placement = null;
   let cameraHands = null;
+  let depthOcclusion = null;
+  let depthReported = false;
   let hitTestSource = null;
   let referenceSpace = null;
 
@@ -103,6 +114,7 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
   const disposeScene = () => {
     try {
       cameraHands?.dispose();
+      depthOcclusion?.dispose();
       placement?.dispose();
     } catch (error) {
       console.warn(`AR cleanup failed: ${error.message}`);
@@ -141,6 +153,7 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
     placement = createPlacement({ scene, plans, bakedPlans, overlay, referenceSpace, anchorsAvailable, initialPlanId });
     if (!anchorsAvailable) overlay.setNotice(DRIFT_NOTICE);
     if (wantsCameraHands) startCameraHands();
+    if (depthRequest) startDepthOcclusion();
   } catch (error) {
     await endSession();
     throw error;
@@ -148,17 +161,33 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
 
   function startCameraHands() {
     if (!cameraAccessGranted(session)) {
-      overlay.setHandStatus('Hand tracking off: no camera access');
+      overlay.setStatus('hand', 'Hand tracking off: no camera access');
       return;
     }
     cameraHands = createCameraHands({
       renderer,
       scene,
       onStatus: (text, found) => {
-        if (!ended) overlay.setHandStatus(text, found);
+        if (!ended) overlay.setStatus('hand', text, found);
       }
     });
     cameraHands.load().catch(error => console.warn(`Hand tracking failed to load: ${error?.message ?? error}`));
+  }
+
+  // Without a WebGL base layer (three.js on the WebXR Layers API), the viewport comes from three's XR camera.
+  function xrCameraViewport() {
+    const viewport = renderer.xr.getCamera().cameras[0]?.viewport;
+    return viewport ? { x: viewport.x, y: viewport.y, width: viewport.z, height: viewport.w } : null;
+  }
+
+  function startDepthOcclusion() {
+    const problem = depthSupportProblem(session);
+    if (problem) {
+      overlay.setStatus('depth', problem);
+      return;
+    }
+    depthOcclusion = createDepthOcclusion({ scene, format: session.depthDataFormat, debug: depthRequest.debug });
+    overlay.setStatus('depth', 'Depth: waiting for data');
   }
 
   overlay.on('exit', endSession);
@@ -178,6 +207,15 @@ export async function startArSession({ plans, initialPlanId, overlayRoot, onEnd 
     });
 
     cameraHands?.update(time, viewerPose);
+    if (depthOcclusion) {
+      const view = viewerPose?.views[0];
+      const viewport = view && (session.renderState.baseLayer?.getViewport(view) ?? xrCameraViewport());
+      depthOcclusion.update(time, frame, viewport ? view : null, viewport);
+      if (!depthReported && depthOcclusion.framesWithDepth > 0) {
+        depthReported = true;
+        overlay.setStatus('depth', 'Depth: on', true);
+      }
+    }
     placement.update(frame, {
       hitResult,
       viewerPosition: viewerPose?.transform.position ?? null,
