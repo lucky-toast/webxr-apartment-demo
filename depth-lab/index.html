@@ -12,7 +12,14 @@
   <main>
     <section class="intro"><p>Explore the depth data exposed by your browser while sweeping your phone around a room. This page uses the WebXR camera and depth information from the same AR session.</p><button id="start-ar" class="primary">Start AR scan</button><p id="status" class="status" role="status">Checking WebXR support…</p></section>
     <section class="workspace">
-      <div class="viewport-wrap"><div id="xr-root" aria-label="Augmented reality depth visualization"></div><div id="xr-dom-overlay"><button id="exit-ar" type="button">Exit AR</button></div><div class="viewport-placeholder" id="placeholder"><div class="target-icon">⌖</div><strong>Camera view appears here</strong><span>Start an AR session on a supported Android device.</span></div><div class="view-label" id="view-label">WAITING FOR AR</div></div>
+      <div class="viewport-wrap">
+        <div id="xr-root" aria-label="Augmented reality depth visualization"></div>
+        <div class="viewport-placeholder" id="placeholder"><div class="target-icon">⌖</div><strong>Camera view appears here</strong><span>Start an AR session on a supported Android device.</span></div>
+        <div class="view-label" id="view-label">WAITING FOR AR</div>
+      </div>
+    </section>
+    <div id="xr-dom-overlay">
+      <button id="exit-ar" type="button">Exit AR</button>
       <aside class="panel">
         <div class="panel-heading"><h2>Visualization</h2><span id="depth-state" class="state">NO DATA</span></div>
         <div class="mode-grid" role="group" aria-label="Depth visualization mode"><button class="mode active" data-mode="heatmap">Heatmap</button><button class="mode" data-mode="grayscale">Grayscale</button><button class="mode" data-mode="overlay">Depth overlay</button><button class="mode" data-mode="pointcloud">Point cloud</button></div>
@@ -22,10 +29,15 @@
         <div class="actions"><button id="freeze" disabled>Freeze frame</button><button id="clear-sample" disabled>Clear sample</button></div>
         <section class="sample"><h3>Depth sample</h3><div class="sample-value" id="sample-value">—</div><p id="sample-detail">Tap the camera view to inspect a pixel.</p></section>
       </aside>
-    </section>
-    <section class="diagnostics"><div class="section-heading"><div><span class="eyebrow">LIVE TELEMETRY</span><h2>Depth diagnostics</h2></div><span id="tracking-state" class="state">NOT TRACKING</span></div>
+      <details class="diagnostics-drawer" id="diagnostics-drawer">
+        <summary>Diagnostics <span id="tracking-state" class="state">NOT TRACKING</span></summary>
+        <div class="diagnostics-content">
+    <section class="diagnostics"><div class="section-heading"><div><span class="eyebrow">LIVE TELEMETRY</span><h2>Depth diagnostics</h2></div></div>
       <div class="metrics"><div class="metric"><span>Depth resolution</span><strong id="resolution">—</strong></div><div class="metric"><span>Data format</span><strong id="format">—</strong></div><div class="metric"><span>Depth usage</span><strong id="usage">—</strong></div><div class="metric"><span>Valid pixels (sampled)</span><strong id="valid">—</strong></div><div class="metric"><span>Depth range</span><strong id="range">—</strong></div><div class="metric"><span>Depth FPS</span><strong id="fps">—</strong></div><div class="metric"><span>Camera pose</span><strong id="pose">—</strong></div><div class="metric"><span>Frame age</span><strong id="frame-age">—</strong></div><div class="metric"><span>CPU depth copy</span><strong id="cpu-prep">—</strong></div><div class="metric"><span>Point-cloud CPU</span><strong id="point-cost">—</strong></div><div class="metric"><span>Rendered points</span><strong id="point-count">—</strong></div></div>
       <p class="footnote">Depth values are reported by the browser's WebXR runtime. WebXR does not guarantee that native ARCore confidence images or its complete Raw Depth output are exposed to webpages.</p>
     </section>
+        </div>
+      </details>
+    </div>
   </main>
 </body></html>

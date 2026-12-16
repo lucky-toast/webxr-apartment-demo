@@ -365,6 +365,11 @@ async function startSession() {
     session = await navigator.xr.requestSession('immersive-ar', fallback);
   }
 
+  if (!session.domOverlayState) {
+    await session.end().catch(() => {});
+    throw new Error('Chrome did not enable the WebXR DOM overlay. The Depth Lab needs DOM overlay support to keep its controls visible during AR.');
+  }
+
   state.session = session; state.disposed = false; state.frozen = false; state.latest = null;
   state.rawBuffer = null; state.rawFormat = null; state.lastStatsAt = 0; state.lastPointCloudAt = 0;
   state.lastDepthTime = 0; state.depthFrames = 0; state.fpsFrames = 0;
@@ -381,6 +386,8 @@ async function startSession() {
   ui.usage.textContent = session.depthUsage || 'not exposed';
   ui.format.textContent = session.depthDataFormat || 'not exposed';
   await state.renderer.xr.setSession(session);
+  document.body.classList.add('ar-active');
+  $('diagnostics-drawer').open = false;
   setMode(state.mode); updateUniforms();
   state.referenceSpace = state.renderer.xr.getReferenceSpace();
   session.addEventListener('end', endSession, { once: true });
@@ -422,6 +429,7 @@ function requestEndSession() {
 function endSession() {
   if (state.disposed) return;
   state.disposed = true;
+  document.body.classList.remove('ar-active');
   state.renderer?.setAnimationLoop(null);
   state.renderer?.domElement.removeEventListener('pointerdown', onCanvasPointer);
   state.depthTexture?.dispose(); state.depthTexture = null;

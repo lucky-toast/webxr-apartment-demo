@@ -52,3 +52,6 @@ Open `/depth-lab/` on an ARCore-supported Android phone in Chrome over HTTPS. Th
 The diagnostics include depth resolution/format/usage, sampled valid-pixel coverage and range, depth update rate, camera pose, frame age, CPU-side depth-buffer copy time, and point-cloud generation time. Coverage and range are sampled periodically (rather than scanning every pixel on every frame) to keep diagnostics from dominating the frame loop. The CPU timing measures JavaScript-side preparation, not the eventual asynchronous GPU texture upload.
 
 This is a WebXR capability probe, not a native ARCore diagnostic. In particular, the browser does not necessarily expose ARCore's native Raw Depth confidence image.
+
+
+Depth Lab controls and diagnostics are rendered inside the WebXR DOM overlay so they remain available during immersive AR. The visualization controls sit in a bottom panel; diagnostics are in the collapsible panel at the upper left. If the browser does not grant `dom-overlay`, the page exits with an explicit error because the in-session controls cannot be shown.
