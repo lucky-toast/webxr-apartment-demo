@@ -78,3 +78,26 @@ body.ar-active .diagnostics-content .footnote { font-size: 9px; }
   body.ar-active #xr-dom-overlay .panel { max-height: 38vh; }
   body.ar-active #xr-dom-overlay .control { margin: 5px 0; }
 }
+
+
+/* Hand response markers and post-session report. */
+.hand-test { margin-top: 14px; padding-top: 12px; border-top: 1px solid #2e3b50; }
+.hand-test h3, .results-events-wrap h3 { margin: 0 0 7px; color: #c8d6e7; font-size: 11px; }
+.hand-test p { margin: 0; color: #91a1b7; font-size: 10px; line-height: 1.45; }
+.hand-test-state { margin-top: 8px; color: #a8efc2; font-size: 10px; font-variant-numeric: tabular-nums; }
+.session-results { margin: 24px 0 26px; padding: 20px; border: 1px solid #48614f; border-radius: 16px; background: linear-gradient(145deg,#14251f,#111a2a 65%); }
+.results-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+.results-heading h2 { margin: 4px 0; font-size: 20px; }
+.results-heading p { margin: 0; color: #9aabc0; font-size: 11px; }
+.secondary { border: 1px solid #52647a; border-radius: 8px; padding: 8px 11px; background: #1a293b; color: #d5e0ed; font-size: 11px; }
+.results-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 9px; }
+.results-metric { min-height: 70px; padding: 12px; border-radius: 9px; background: #1a2b30; }
+.results-metric span { display: block; margin-bottom: 8px; color: #9eb2b4; font-size: 10px; }
+.results-metric strong { color: #e1f3e8; font-size: 15px; font-variant-numeric: tabular-nums; }
+.results-events-wrap { margin-top: 18px; }
+.results-events { color: #c2d0df; font-size: 11px; }
+.results-events table { width: 100%; border-collapse: collapse; }
+.results-events th,.results-events td { padding: 8px; border-bottom: 1px solid #30414c; text-align: left; font-variant-numeric: tabular-nums; }
+.results-events th { color: #8fa4b8; font-weight: 600; }
+.results-note { margin: 14px 0 0; color: #8b9bad; font-size: 10px; line-height: 1.55; }
+@media(max-width:760px) { .results-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } .session-results { padding: 14px; } .results-heading h2 { font-size: 17px; } }

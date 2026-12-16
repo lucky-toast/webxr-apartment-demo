@@ -55,3 +55,6 @@ This is a WebXR capability probe, not a native ARCore diagnostic. In particular,
 
 
 Depth Lab controls and diagnostics are rendered inside the WebXR DOM overlay so they remain available during immersive AR. The visualization controls sit in a bottom panel; diagnostics are in the collapsible panel at the upper left. If the browser does not grant `dom-overlay`, the page exits with an explicit error because the in-session controls cannot be shown.
+
+
+The Depth Lab now keeps a post-session report on the page after AR exits. It records time to first depth, a heuristic depth-map stabilization time, average depth update rate, final depth coverage/range, and hand-response measurements. For hand tests, tap a wall pixel in the live depth view, then press **Mark hand entering** immediately before moving your hand over that point; press **Mark hand leaving** immediately before moving it away. The report appears in the normal browser page after the AR session ends. Hand response timings include the user's marker timing and are measured at the selected pixel, not from ARCore internals.

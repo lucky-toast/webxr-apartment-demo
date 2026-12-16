@@ -9,7 +9,9 @@ const ui = {
   resolution: $('resolution'), format: $('format'), usage: $('usage'), valid: $('valid'),
   range: $('range'), fps: $('fps'), pose: $('pose'), frameAge: $('frame-age'),
   cpuPrep: $('cpu-prep'), pointCost: $('point-cost'), pointCount: $('point-count'),
-  near: $('near'), far: $('far'), opacity: $('opacity')
+  near: $('near'), far: $('far'), opacity: $('opacity'),
+  markHandEnter: $('mark-hand-enter'), markHandLeave: $('mark-hand-leave'), handTestHint: $('hand-test-hint'), handTestState: $('hand-test-state'),
+  results: $('session-results'), resultsMeta: $('results-meta'), resultsMetrics: $('results-metrics'), resultsEvents: $('results-events'), dismissResults: $('dismiss-results')
 };
 
 const state = {
@@ -20,6 +22,7 @@ const state = {
   depthFrames: 0, fpsFrames: 0, fpsStart: 0, depthFps: 0,
   sample: null, disposed: false, rawBuffer: null, rawFormat: null,
   lastCpuPrepMs: 0, lastPointCloudMs: 0, lastPointCount: 0,
+  sessionData: null, lastDepthSignature: null, stableChecks: 0, pendingHandEvent: null,
   scratch: {
     inverseMap: new THREE.Matrix4(),
     inverseProjection: new THREE.Matrix4(),
@@ -148,9 +151,11 @@ function readMeters(raw, index, format, scale) {
 // This is sufficient for live coverage/range estimates and keeps the frame loop lighter.
 function inspectDepthSampled(raw, count, format, scale) {
   const stride = Math.max(1, Math.floor(count / 6000));
+  const signature = new Float32Array(Math.ceil(count / stride));
   let valid = 0, samples = 0, min = Infinity, max = 0;
   for (let i = 0; i < count; i += stride) {
     const meters = readMeters(raw, i, format, scale);
+    signature[samples] = meters;
     samples++;
     if (meters > 0 && Number.isFinite(meters)) {
       valid++;
@@ -158,7 +163,7 @@ function inspectDepthSampled(raw, count, format, scale) {
       if (meters > max) max = meters;
     }
   }
-  return { validPercent: samples ? valid / samples * 100 : 0, min: valid ? min : 0, max, samples };
+  return { validPercent: samples ? valid / samples * 100 : 0, min: valid ? min : 0, max, samples, signature };
 }
 function updateDepth(info, view, time) {
   const format = state.session.depthDataFormat;
@@ -186,10 +191,24 @@ function updateDepth(info, view, time) {
   };
   state.lastDepthTime = time;
   state.depthFrames++;
+  if (state.sessionData) {
+    state.sessionData.totalDepthFrames++;
+    state.sessionData.width = info.width; state.sessionData.height = info.height;
+    state.sessionData.format = format; state.sessionData.usage = state.session?.depthUsage || 'unknown';
+    if (state.sessionData.firstDepthMs == null) state.sessionData.firstDepthMs = time - state.sessionData.startedAt;
+  }
   ui.freeze.disabled = false;
+  ui.markHandEnter.disabled = !state.sample;
+  ui.markHandLeave.disabled = !state.sample;
+  checkPendingHandEvent(time);
 
   if (time - state.lastStatsAt >= 250) {
     const stats = inspectDepthSampled(state.rawBuffer, info.width * info.height, format, info.rawValueToMeters);
+    updateStability(stats.signature, time);
+    if (state.sessionData) {
+      state.sessionData.validPercent = stats.validPercent;
+      state.sessionData.minDepth = stats.min; state.sessionData.maxDepth = stats.max;
+    }
     updateDiagnostics(info, stats, view, time);
     state.lastStatsAt = time;
   }
@@ -198,6 +217,60 @@ function updateDepth(info, view, time) {
   if (state.mode === 'pointcloud' && time - state.lastPointCloudAt >= 200) {
     updatePointCloud(state.latest);
     state.lastPointCloudAt = time;
+  }
+}
+function updateStability(signature, time) {
+  if (!state.sessionData) return;
+  if (state.lastDepthSignature && state.lastDepthSignature.length === signature.length) {
+    let changed = 0, compared = 0;
+    for (let i = 0; i < signature.length; i++) {
+      const a = state.lastDepthSignature[i], b = signature[i];
+      if (a > 0 && b > 0) { compared++; if (Math.abs(a - b) > 0.08) changed++; }
+      else if ((a > 0) !== (b > 0)) { compared++; changed++; }
+    }
+    const changedPercent = compared ? changed / compared * 100 : 100;
+    state.sessionData.lastChangedPercent = changedPercent;
+    state.stableChecks = changedPercent <= 6 ? state.stableChecks + 1 : 0;
+    if (state.stableChecks >= 3 && state.sessionData.stableMs == null) {
+      state.sessionData.stableMs = time - state.sessionData.startedAt;
+    }
+  }
+  state.lastDepthSignature = signature;
+}
+function markHandEvent(kind) {
+  if (!state.latest || !state.sample || state.pendingHandEvent) return;
+  const index = state.sample.y * state.latest.width + state.sample.x;
+  const baseline = readMeters(state.latest.raw, index, state.latest.format, state.latest.rawValueToMeters);
+  if (!(baseline > 0)) {
+    ui.handTestState.textContent = 'Selected pixel has no valid depth. Tap a valid wall point first.';
+    return;
+  }
+  state.pendingHandEvent = { kind, startedAt: performance.now(), baseline, index, confirmations: 0 };
+  ui.handTestState.textContent = kind === 'enter'
+    ? `Waiting for selected pixel to become closer than ${baseline.toFixed(2)} m…`
+    : `Waiting for selected pixel to become farther than ${baseline.toFixed(2)} m…`;
+  ui.markHandEnter.disabled = true; ui.markHandLeave.disabled = true;
+}
+function checkPendingHandEvent(time) {
+  const pending = state.pendingHandEvent;
+  if (!pending || !state.latest) return;
+  const current = readMeters(state.latest.raw, pending.index, state.latest.format, state.latest.rawValueToMeters);
+  const threshold = 0.15;
+  const detected = current > 0 && (pending.kind === 'enter'
+    ? current <= pending.baseline - threshold
+    : current >= pending.baseline + threshold);
+  pending.confirmations = detected ? pending.confirmations + 1 : 0;
+  if (pending.confirmations >= 2) {
+    const elapsedMs = Math.max(0, time - pending.startedAt);
+    state.sessionData?.handEvents.push({ kind: pending.kind, elapsedMs, fromMeters: pending.baseline, toMeters: current, detected: true });
+    ui.handTestState.textContent = `${pending.kind === 'enter' ? 'Hand entry' : 'Hand removal'} detected in ${(elapsedMs / 1000).toFixed(2)} s (${pending.baseline.toFixed(2)} → ${current.toFixed(2)} m).`;
+    state.pendingHandEvent = null;
+    ui.markHandEnter.disabled = false; ui.markHandLeave.disabled = false;
+  } else if (time - pending.startedAt > 5000) {
+    state.sessionData?.handEvents.push({ kind: pending.kind, detected: false });
+    ui.handTestState.textContent = 'No qualifying depth change within 5 seconds. Try again with a clearer hand movement.';
+    state.pendingHandEvent = null;
+    ui.markHandEnter.disabled = false; ui.markHandLeave.disabled = false;
   }
 }
 function updateDiagnostics(info, stats, view, time) {
@@ -288,11 +361,15 @@ function sampleAt(clientX, clientY) {
   ui.sampleValue.textContent = meters > 0 ? `${meters.toFixed(3)} m` : 'No depth';
   ui.sampleDetail.textContent = `Depth pixel ${x}, ${y} · view ${(viewU * 100).toFixed(1)}%, ${(viewV * 100).toFixed(1)}%`;
   ui.clearSample.disabled = false;
+  ui.markHandEnter.disabled = false; ui.markHandLeave.disabled = false;
+  ui.handTestHint.textContent = `Selected pixel ${x}, ${y}. Press a marker immediately before moving your hand over or away from this point.`;
 }
 function clearSample() {
   state.sample = null; ui.sampleValue.textContent = '—';
   ui.sampleDetail.textContent = 'Tap the camera view to inspect a pixel.';
   ui.clearSample.disabled = true;
+  ui.markHandEnter.disabled = true; ui.markHandLeave.disabled = true;
+  ui.handTestHint.textContent = 'Tap a wall point in the depth view, then mark immediately before moving your hand over it.';
 }
 function makeRenderer() {
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, powerPreference: 'high-performance' });
@@ -373,6 +450,13 @@ async function startSession() {
   state.session = session; state.disposed = false; state.frozen = false; state.latest = null;
   state.rawBuffer = null; state.rawFormat = null; state.lastStatsAt = 0; state.lastPointCloudAt = 0;
   state.lastDepthTime = 0; state.depthFrames = 0; state.fpsFrames = 0;
+  state.lastDepthSignature = null; state.stableChecks = 0; state.pendingHandEvent = null;
+  state.sessionData = { startedAt: performance.now(), startedWall: new Date(), firstDepthMs: null, stableMs: null,
+    totalDepthFrames: 0, width: null, height: null, format: session.depthDataFormat || 'unknown', usage: session.depthUsage || 'unknown',
+    validPercent: null, minDepth: null, maxDepth: null, lastChangedPercent: null, handEvents: [] };
+  ui.results.hidden = true; ui.handTestState.textContent = 'No test running';
+  clearSample();
+  ui.markHandEnter.disabled = true; ui.markHandLeave.disabled = true;
   state.renderer = makeRenderer();
   Object.assign(state, makeScene());
   ui.placeholder.hidden = true; ui.exit.style.display = 'block';
@@ -426,8 +510,58 @@ function onXRFrame(time, frame) {
 function requestEndSession() {
   state.session?.end().catch(error => console.warn('Could not end XR session:', error));
 }
+function renderSessionResults(data, endedAt) {
+  if (!data) return;
+  const durationMs = endedAt - data.startedAt;
+  const avgFps = durationMs > 0 ? data.totalDepthFrames / (durationMs / 1000) : 0;
+  const metrics = [
+    ['Session duration', `${(durationMs / 1000).toFixed(1)} s`],
+    ['Time to first depth', data.firstDepthMs == null ? 'No depth received' : `${(data.firstDepthMs / 1000).toFixed(2)} s`],
+    ['Depth-map stabilization*', data.stableMs == null ? 'Not reached' : `${(data.stableMs / 1000).toFixed(2)} s`],
+    ['Average depth rate', `${avgFps.toFixed(1)} fps`],
+    ['Depth resolution', data.width ? `${data.width} × ${data.height}` : 'Unavailable'],
+    ['Depth access', `${data.usage} · ${data.format}`],
+    ['Valid pixels (last sample)', data.validPercent == null ? '—' : `${data.validPercent.toFixed(1)}%`],
+    ['Last depth range', data.minDepth == null ? '—' : `${data.minDepth.toFixed(2)}–${data.maxDepth.toFixed(2)} m`],
+    ['Last map change', data.lastChangedPercent == null ? '—' : `${data.lastChangedPercent.toFixed(1)}% of samples`]
+  ];
+  ui.resultsMetrics.replaceChildren();
+  for (const [label, value] of metrics) {
+    const card = document.createElement('div'); card.className = 'results-metric';
+    const caption = document.createElement('span'); caption.textContent = label;
+    const strong = document.createElement('strong'); strong.textContent = value;
+    card.append(caption, strong); ui.resultsMetrics.append(card);
+  }
+  ui.resultsMeta.textContent = `${data.startedWall.toLocaleString()} · ${data.handEvents.length} hand response measurement(s)`;
+  ui.resultsEvents.replaceChildren();
+  if (!data.handEvents.length) {
+    const empty = document.createElement('p'); empty.textContent = 'No completed hand response measurements. Tap a wall pixel before starting the next test.'; ui.resultsEvents.append(empty);
+  } else {
+    const table = document.createElement('table');
+    const thead = document.createElement('thead'); thead.innerHTML = '<tr><th>Test</th><th>Response</th><th>Depth change</th></tr>';
+    const tbody = document.createElement('tbody');
+    for (const event of data.handEvents) {
+      const row = document.createElement('tr');
+      const values = event.detected === false
+        ? [event.kind === 'enter' ? 'Hand entered' : 'Hand removed', 'Not detected', '—']
+        : [event.kind === 'enter' ? 'Hand entered' : 'Hand removed', `${(event.elapsedMs / 1000).toFixed(2)} s`, `${event.fromMeters.toFixed(2)} → ${event.toMeters.toFixed(2)} m`];
+      for (const value of values) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      tbody.append(row);
+    }
+    table.append(thead, tbody); ui.resultsEvents.append(table);
+  }
+  ui.results.hidden = false;
+}
 function endSession() {
   if (state.disposed) return;
+  const endedAt = performance.now();
+  if (state.pendingHandEvent && state.sessionData) {
+    state.sessionData.handEvents.push({ kind: state.pendingHandEvent.kind, detected: false });
+    ui.handTestState.textContent = 'Session ended before a depth change was detected.';
+  }
+  renderSessionResults(state.sessionData, endedAt);
   state.disposed = true;
   document.body.classList.remove('ar-active');
   state.renderer?.setAnimationLoop(null);
@@ -438,13 +572,14 @@ function endSession() {
   state.renderer?.dispose(); state.renderer?.domElement.remove();
   state.session = null; state.renderer = null; state.latest = null;
   state.depthMaterial = null; state.depthPlane = null; state.points = null;
-  state.rawBuffer = null; state.rawFormat = null;
+  state.rawBuffer = null; state.rawFormat = null; state.pendingHandEvent = null;
   ui.placeholder.hidden = false; ui.exit.style.display = 'none';
   ui.live.textContent = 'IDLE'; ui.live.classList.remove('active');
   ui.start.disabled = false; ui.start.textContent = 'Start AR scan';
   ui.freeze.disabled = true; ui.freeze.textContent = 'Freeze frame'; state.frozen = false;
   setState(ui.depthState, 'NO DATA'); setState(ui.tracking, 'NOT TRACKING');
-  setStatus('AR session ended.');
+  setStatus('AR session ended. Results are available below the controls.');
+  if (!ui.results.hidden) setTimeout(() => ui.results.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
 }
 
 ui.start.addEventListener('click', async () => {
@@ -483,6 +618,9 @@ ui.freeze.addEventListener('click', () => {
   setStatus(state.frozen ? 'Depth frame frozen. AR tracking continues.' : 'Live depth updates resumed.');
 });
 ui.clearSample.addEventListener('click', clearSample);
+ui.markHandEnter.addEventListener('click', () => markHandEvent('enter'));
+ui.markHandLeave.addEventListener('click', () => markHandEvent('leave'));
+ui.dismissResults.addEventListener('click', () => { ui.results.hidden = true; });
 ui.exit.addEventListener('click', requestEndSession);
 ui.exit.style.display = 'none';
 window.addEventListener('resize', resize);

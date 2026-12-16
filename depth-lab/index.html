@@ -27,6 +27,12 @@
         <div class="control"><label for="far">Far range <output id="far-value">5.00 m</output></label><input id="far" type="range" min="1" max="10" step="0.1" value="5"></div>
         <div class="control"><label for="opacity">Overlay opacity <output id="opacity-value">65%</output></label><input id="opacity" type="range" min="0" max="100" step="1" value="65"></div>
         <div class="actions"><button id="freeze" disabled>Freeze frame</button><button id="clear-sample" disabled>Clear sample</button></div>
+        <section class="hand-test">
+          <h3>Hand response test</h3>
+          <p id="hand-test-hint">Tap a wall point in the depth view, then mark immediately before moving your hand over it.</p>
+          <div class="actions"><button id="mark-hand-enter" disabled>Mark hand entering</button><button id="mark-hand-leave" disabled>Mark hand leaving</button></div>
+          <div id="hand-test-state" class="hand-test-state">No test running</div>
+        </section>
         <section class="sample"><h3>Depth sample</h3><div class="sample-value" id="sample-value">—</div><p id="sample-detail">Tap the camera view to inspect a pixel.</p></section>
       </aside>
       <details class="diagnostics-drawer" id="diagnostics-drawer">
@@ -39,5 +45,11 @@
         </div>
       </details>
     </div>
+    <section id="session-results" class="session-results" hidden aria-live="polite">
+      <div class="results-heading"><div><span class="eyebrow">COMPLETED AR SESSION</span><h2>Depth test results</h2><p id="results-meta">—</p></div><button id="dismiss-results" class="secondary">Hide results</button></div>
+      <div id="results-metrics" class="results-metrics"></div>
+      <div class="results-events-wrap"><h3>Hand response events</h3><div id="results-events" class="results-events"><p>No hand response tests were recorded.</p></div></div>
+      <p class="results-note">Stability is a heuristic based on sampled depth-map changes. Hand response is measured at the depth pixel you selected by tapping the wall; press each marker immediately before moving your hand. These measurements include your tap reaction time and are not a direct measurement of ARCore's internal processing latency.</p>
+    </section>
   </main>
 </body></html>
