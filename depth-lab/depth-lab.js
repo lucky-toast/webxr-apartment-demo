@@ -11,6 +11,7 @@ const ui = {
   cpuPrep: $('cpu-prep'), pointCost: $('point-cost'), pointCount: $('point-count'),
   near: $('near'), far: $('far'), opacity: $('opacity'),
   markHandEnter: $('mark-hand-enter'), markHandLeave: $('mark-hand-leave'), handTestHint: $('hand-test-hint'), handTestState: $('hand-test-state'),
+  tapTarget: $('depth-tap-target'),
   results: $('session-results'), resultsMeta: $('results-meta'), resultsMetrics: $('results-metrics'), resultsEvents: $('results-events'), dismissResults: $('dismiss-results')
 };
 
@@ -478,9 +479,18 @@ async function startSession() {
   state.fpsStart = 0;
   state.renderer.setAnimationLoop(onXRFrame);
   state.renderer.domElement.addEventListener('pointerdown', onCanvasPointer);
+  // In immersive AR, taps are delivered to the WebXR DOM overlay rather than
+  // reliably bubbling to the WebGL canvas. Use a transparent overlay hit area.
+  ui.tapTarget.addEventListener('pointerdown', onOverlayPointer);
 }
 function onCanvasPointer(event) {
   if (state.latest) sampleAt(event.clientX, event.clientY);
+}
+function onOverlayPointer(event) {
+  if (!state.latest || event.target !== ui.tapTarget) return;
+  event.preventDefault();
+  event.stopPropagation();
+  sampleAt(event.clientX, event.clientY);
 }
 function onXRFrame(time, frame) {
   if (!frame || !state.session || state.disposed) return;
@@ -566,6 +576,7 @@ function endSession() {
   document.body.classList.remove('ar-active');
   state.renderer?.setAnimationLoop(null);
   state.renderer?.domElement.removeEventListener('pointerdown', onCanvasPointer);
+  ui.tapTarget.removeEventListener('pointerdown', onOverlayPointer);
   state.depthTexture?.dispose(); state.depthTexture = null;
   state.depthPlane?.geometry?.dispose(); state.depthMaterial?.dispose();
   state.points?.geometry?.dispose(); state.points?.material?.dispose();

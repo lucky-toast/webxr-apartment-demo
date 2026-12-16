@@ -101,3 +101,13 @@ body.ar-active .diagnostics-content .footnote { font-size: 9px; }
 .results-events th { color: #8fa4b8; font-weight: 600; }
 .results-note { margin: 14px 0 0; color: #8b9bad; font-size: 10px; line-height: 1.55; }
 @media(max-width:760px) { .results-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } .session-results { padding: 14px; } .results-heading h2 { font-size: 17px; } }
+
+
+/* Transparent hit area receives scene taps in immersive WebXR DOM-overlay mode. */
+body.ar-active #depth-tap-target {
+  position: absolute; inset: 0; z-index: 0; display: block;
+  pointer-events: auto; touch-action: none; background: transparent;
+}
+body.ar-active #xr-dom-overlay .panel { z-index: 1; }
+body.ar-active .diagnostics-drawer { z-index: 2; }
+body.ar-active #exit-ar { z-index: 3; }
