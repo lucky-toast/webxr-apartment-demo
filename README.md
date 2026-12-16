@@ -43,3 +43,12 @@ The page requests CPU-optimized WebXR depth sensing with `luminance-alpha` or `f
 - Local: run `npx serve . -l 8080`, then `adb reverse tcp:8080 tcp:8080`, and open http://localhost:8080 in Chrome on the phone.
 - Deploy: in the repo's Pages settings, deploy from the `main` branch at the repo root; WebXR needs the HTTPS URL it gives you.
 - Tests: `node --test`.
+
+
+## Depth Lab
+
+Open `/depth-lab/` on an ARCore-supported Android phone in Chrome over HTTPS. The page starts its own immersive WebXR session and visualizes the depth data exposed by the browser: heatmap, grayscale, depth overlay, and a reconstructed point cloud. Tap the camera view to sample a depth pixel; freeze/resume stops depth updates while AR tracking continues.
+
+The diagnostics include depth resolution/format/usage, sampled valid-pixel coverage and range, depth update rate, camera pose, frame age, CPU-side depth-buffer copy time, and point-cloud generation time. Coverage and range are sampled periodically (rather than scanning every pixel on every frame) to keep diagnostics from dominating the frame loop. The CPU timing measures JavaScript-side preparation, not the eventual asynchronous GPU texture upload.
+
+This is a WebXR capability probe, not a native ARCore diagnostic. In particular, the browser does not necessarily expose ARCore's native Raw Depth confidence image.
