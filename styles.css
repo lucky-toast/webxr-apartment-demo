@@ -124,3 +124,6 @@ body:not([data-ar="supported"]) .ar-only { display: none; }
 }
 .ar-actions button:active { background: rgb(48 84 70 / 95%); }
 .ar-actions [data-action="remove"] { background: rgb(150 38 28 / 88%); }
+
+.header-actions { display: flex; align-items: center; gap: 10px; }
+.header-actions a { display: inline-flex; align-items: center; text-decoration: none; }

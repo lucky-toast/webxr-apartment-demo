@@ -32,6 +32,12 @@ Phones have no WebXR hand tracking, so there is an experimental camera mode: ope
 
 Open the page with `?occlusion=depth` to have real things in front of a plan (your hand, a mug, the table's edge) hide it. The session then asks for WebXR depth sensing (ARCore Depth on Android), which gives a distance for each point of the camera view; before the scene draws, those distances go into the depth buffer, so plan pixels behind the real world are not drawn (`src/ar/depthOcclusion.js`). The depth image is coarse, so edges look blocky. `?occlusion=depth-debug` also tints the view by measured distance (red near, blue far) to check that it lines up. The status line at the bottom says whether the phone granted depth. It combines with `?hands=camera` (`?hands=camera&occlusion=depth`).
 
+## Depth Lab
+
+Open `/depth-lab/` (or use the Depth Lab link in the home page header) on an ARCore-supported Android phone in Chrome. It starts an immersive WebXR AR session and visualizes the depth data exposed by the browser. Available views include a depth heatmap, grayscale depth, a depth-color overlay, and a camera-space point cloud. Tap the camera view to sample a depth pixel; use Freeze frame to hold the latest depth observation while AR tracking continues.
+
+The page requests CPU-optimized WebXR depth sensing with `luminance-alpha` or `float32` data. It reports the format and usage actually granted by the browser. This is the WebXR CPU depth interface, not direct access to ARCore's native Raw Depth confidence image; Chrome may not expose that native information to webpages. If depth sensing is unavailable, the AR session can still start and the page reports the missing capability.
+
 ## Run it
 
 - Local: run `npx serve . -l 8080`, then `adb reverse tcp:8080 tcp:8080`, and open http://localhost:8080 in Chrome on the phone.
