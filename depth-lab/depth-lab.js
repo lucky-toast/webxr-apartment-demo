@@ -12,12 +12,12 @@ const ui = {
   near: $('near'), far: $('far'), opacity: $('opacity'),
   markHandEnter: $('mark-hand-enter'), markHandLeave: $('mark-hand-leave'), handTestHint: $('hand-test-hint'), handTestState: $('hand-test-state'),
   tapTarget: $('depth-tap-target'), depthTypeSelect: $('depth-type'), depthTypeGranted: $('depth-type-granted'),
-  xrFps: $('xr-fps'), interpolate: $('interpolate'),
+  xrFps: $('xr-fps'), interpolate: $('interpolate'), showMissing: $('show-missing'),
   results: $('session-results'), resultsMeta: $('results-meta'), resultsMetrics: $('results-metrics'), resultsEvents: $('results-events'), dismissResults: $('dismiss-results')
 };
 
 const state = {
-  mode: 'heatmap', near: 0.2, far: 5, opacity: 0.65, frozen: false, interpolate: true,
+  mode: 'heatmap', near: 0.2, far: 5, opacity: 0.65, frozen: false, interpolate: true, showMissing: true,
   session: null, renderer: null, scene: null, camera: null, referenceSpace: null,
   depthTexture: null, depthMaterial: null, depthPlane: null, points: null,
   latest: null, lastDepthTime: 0, lastStatsAt: 0,
@@ -38,6 +38,19 @@ const state = {
   }
 };
 
+// Near → far: bright blue, cyan, green, yellow, red. The old ramp started at dark navy, which
+// over a hand at 65% opacity read as "darker", not "blue". Shared with the point cloud.
+const PALETTE_GLSL = `
+  vec3 palette(float t) {
+    t = clamp(t, 0.0, 1.0);
+    vec3 c0 = vec3(0.15, 0.45, 1.0), c1 = vec3(0.0, 0.9, 1.0), c2 = vec3(0.25, 1.0, 0.35);
+    vec3 c3 = vec3(1.0, 0.9, 0.0), c4 = vec3(1.0, 0.15, 0.1);
+    if (t < 0.25) return mix(c0, c1, t / 0.25);
+    if (t < 0.5) return mix(c1, c2, (t - 0.25) / 0.25);
+    if (t < 0.75) return mix(c2, c3, (t - 0.5) / 0.25);
+    return mix(c3, c4, (t - 0.75) / 0.25);
+  }
+`;
 const vertexShader = `
   varying vec2 vUv;
   void main() {
@@ -56,6 +69,7 @@ const fragmentShader = `
   uniform int mode;
   uniform vec2 depthSize;
   uniform bool interpolate;
+  uniform bool showMissing;
   varying vec2 vUv;
   float metersAt(vec2 uv) {
     vec4 s = texture2D(depthMap, uv);
@@ -85,13 +99,7 @@ const fragmentShader = `
     float sum = w00 + w10 + w01 + w11;
     return sum > 1e-4 ? (w00 * d00 + w10 * d10 + w01 * d01 + w11 * d11) / sum : ref;
   }
-  vec3 palette(float t) {
-    return clamp(vec3(
-      1.5 - abs(4.0*t - 3.0),
-      1.5 - abs(4.0*t - 2.0),
-      1.5 - abs(4.0*t - 1.0)
-    ), 0.0, 1.0);
-  }
+  ${PALETTE_GLSL}
   void main() {
     vec2 normView = vec2(vUv.x, 1.0 - vUv.y);
     vec2 uv = (viewToDepth * vec4(normView, 0.0, 1.0)).xy;
@@ -99,7 +107,13 @@ const fragmentShader = `
       gl_FragColor = vec4(0.0); return;
     }
     float meters = interpolate ? edgeAwareMeters(uv) : metersAt(uv);
-    if (meters <= 0.001 || meters > 100.0) { gl_FragColor = vec4(0.0); return; }
+    if (meters <= 0.001 || meters > 100.0) {
+      // Missing depth gets a magenta hatch, so "no depth here" is visibly different from
+      // "the camera image with no tint" and from any distance colour.
+      float stripe = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 16.0));
+      gl_FragColor = showMissing ? vec4(0.9, 0.15, 0.85, (0.15 + 0.45 * stripe) * opacity) : vec4(0.0);
+      return;
+    }
     float t = clamp((meters - nearMeters) / max(0.001, farMeters - nearMeters), 0.0, 1.0);
     if (mode == 1) {
       gl_FragColor = vec4(vec3(1.0 - t), opacity);
@@ -125,9 +139,7 @@ const pointVertexShader = `
   uniform float farMeters;
   uniform float cellPixels;
   varying vec3 vColor;
-  vec3 palette(float t) {
-    return clamp(vec3(1.5 - abs(4.0*t - 3.0), 1.5 - abs(4.0*t - 2.0), 1.5 - abs(4.0*t - 1.0)), 0.0, 1.0);
-  }
+  ${PALETTE_GLSL}
   void main() {
     vec2 depthUv = position.xy;
     vec4 s = texture2D(depthMap, depthUv);
@@ -175,6 +187,7 @@ function updateUniforms() {
   u.farMeters.value = Math.max(state.near + 0.05, state.far);
   u.opacity.value = state.opacity;
   u.interpolate.value = state.interpolate;
+  u.showMissing.value = state.showMissing;
   if (state.points) {
     const pu = state.points.material.uniforms;
     pu.nearMeters.value = u.nearMeters.value;
@@ -309,6 +322,7 @@ function updateDepth(info, view, time) {
   ui.markHandEnter.disabled = !state.sample;
   ui.markHandLeave.disabled = !state.sample;
   checkPendingHandEvent(time);
+  updateLiveSample(time);
 
   if (time - state.lastStatsAt >= 250) {
     const stats = inspectDepthSampled(state.rawBuffer, info.width * info.height, format, info.rawValueToMeters);
@@ -348,7 +362,7 @@ function markHandEvent(kind) {
     ui.handTestState.textContent = 'Selected pixel has no valid depth. Tap a valid wall point first.';
     return;
   }
-  state.pendingHandEvent = { kind, startedAt: performance.now(), baseline, index, confirmations: 0 };
+  state.pendingHandEvent = { kind, startedAt: performance.now(), baseline, index, confirmations: 0, frames: 0, missingFrames: 0, closest: Infinity };
   ui.handTestState.textContent = kind === 'enter'
     ? `Waiting for selected pixel to become closer than ${baseline.toFixed(2)} m…`
     : `Waiting for selected pixel to become farther than ${baseline.toFixed(2)} m…`;
@@ -359,6 +373,9 @@ function checkPendingHandEvent(time) {
   if (!pending || !state.latest) return;
   const current = readMeters(state.latest.raw, pending.index, state.latest.format, state.latest.rawValueToMeters);
   const threshold = 0.15;
+  pending.frames++;
+  if (!(current > 0)) pending.missingFrames++;
+  else pending.closest = Math.min(pending.closest, current);
   const detected = current > 0 && (pending.kind === 'enter'
     ? current <= pending.baseline - threshold
     : current >= pending.baseline + threshold);
@@ -375,8 +392,9 @@ function checkPendingHandEvent(time) {
     state.pendingHandEvent = null;
     ui.markHandEnter.disabled = false; ui.markHandLeave.disabled = false;
   } else if (time - pending.startedAt > 5000) {
-    state.sessionData?.handEvents.push({ kind: pending.kind, detected: false });
-    ui.handTestState.textContent = 'No qualifying depth change within 5 seconds. Try again with a clearer hand movement.';
+    state.sessionData?.handEvents.push({ kind: pending.kind, detected: false, frames: pending.frames, missingFrames: pending.missingFrames, closest: pending.closest });
+    ui.handTestState.textContent = `No change of 15 cm or more within 5 s. ${pending.missingFrames} of ${pending.frames} new depth frames had no depth at this pixel; ` +
+      (Number.isFinite(pending.closest) ? `closest reading ${pending.closest.toFixed(2)} m (start ${pending.baseline.toFixed(2)} m).` : 'no valid readings at all.');
     state.pendingHandEvent = null;
     ui.markHandEnter.disabled = false; ui.markHandLeave.disabled = false;
   }
@@ -411,6 +429,24 @@ function updatePointCloud(frameData) {
   const fbLong = layer ? Math.max(layer.framebufferWidth, layer.framebufferHeight) : 1080;
   pu.cellPixels.value = 1.15 * fbLong / Math.max(frameData.width, frameData.height);
 }
+// The tapped pixel is re-read on every new depth frame, with the closest and farthest readings
+// of the last 2 s, so you can hold or wave a hand over it and read what the depth says there.
+function updateLiveSample(time) {
+  const sample = state.sample, frame = state.latest;
+  if (!sample || !frame) return;
+  const meters = readMeters(frame.raw, sample.y * frame.width + sample.x, frame.format, frame.rawValueToMeters);
+  sample.meters = meters;
+  sample.history.push({ time, meters });
+  while (sample.history.length && time - sample.history[0].time > 2000) sample.history.shift();
+  let min = Infinity, max = 0, missing = 0;
+  for (const h of sample.history) {
+    if (h.meters > 0) { min = Math.min(min, h.meters); max = Math.max(max, h.meters); } else missing++;
+  }
+  ui.sampleValue.textContent = meters > 0 ? `${meters.toFixed(3)} m` : 'No depth';
+  ui.sampleDetail.textContent = `Pixel ${sample.x}, ${sample.y} · last 2 s: ` +
+    (max > 0 ? `${min.toFixed(2)}–${max.toFixed(2)} m` : 'no valid readings') +
+    `, ${missing}/${sample.history.length} frames without depth`;
+}
 function sampleAt(clientX, clientY) {
   const frame = state.latest;
   if (!frame) return;
@@ -427,7 +463,7 @@ function sampleAt(clientX, clientY) {
     return;
   }
   const meters = readMeters(frame.raw, y * frame.width + x, frame.format, frame.rawValueToMeters);
-  state.sample = { x, y, meters };
+  state.sample = { x, y, meters, history: [] };
   ui.sampleValue.textContent = meters > 0 ? `${meters.toFixed(3)} m` : 'No depth';
   ui.sampleDetail.textContent = `Depth pixel ${x}, ${y} · view ${(viewU * 100).toFixed(1)}%, ${(viewV * 100).toFixed(1)}%`;
   ui.clearSample.disabled = false;
@@ -462,7 +498,8 @@ function makeScene() {
       rawToMeters: { value: 0.001 }, packedDepth: { value: false },
       nearMeters: { value: state.near }, farMeters: { value: state.far },
       opacity: { value: state.opacity }, mode: { value: 0 },
-      depthSize: { value: new THREE.Vector2(1, 1) }, interpolate: { value: state.interpolate }
+      depthSize: { value: new THREE.Vector2(1, 1) }, interpolate: { value: state.interpolate },
+      showMissing: { value: state.showMissing }
     },
     transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide
   });
@@ -657,7 +694,8 @@ function renderSessionResults(data, endedAt) {
     for (const event of data.handEvents) {
       const row = document.createElement('tr');
       const values = event.detected === false
-        ? [event.kind === 'enter' ? 'Hand entered' : 'Hand removed', 'Not detected', '—']
+        ? [event.kind === 'enter' ? 'Hand entered' : 'Hand removed', 'Not detected',
+          event.frames ? `${event.missingFrames}/${event.frames} frames no depth${Number.isFinite(event.closest) ? `, closest ${event.closest.toFixed(2)} m` : ''}` : '—']
         : [event.kind === 'enter' ? 'Hand entered' : 'Hand removed', `${(event.elapsedMs / 1000).toFixed(2)} s`, `${event.fromMeters.toFixed(2)} → ${event.toMeters.toFixed(2)} m`];
       for (const value of values) {
         const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
@@ -709,6 +747,7 @@ ui.start.addEventListener('click', async () => {
 });
 document.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
 ui.interpolate.addEventListener('change', () => { state.interpolate = ui.interpolate.checked; updateUniforms(); });
+ui.showMissing.addEventListener('change', () => { state.showMissing = ui.showMissing.checked; updateUniforms(); });
 ui.near.addEventListener('input', () => {
   state.near = Number(ui.near.value);
   $('near-value').textContent = `${state.near.toFixed(2)} m`;

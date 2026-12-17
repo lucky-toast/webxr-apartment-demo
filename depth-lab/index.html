@@ -25,6 +25,8 @@
         <div class="panel-heading"><h2>Visualization</h2><span id="depth-state" class="state">NO DATA</span></div>
         <div class="mode-grid" role="group" aria-label="Depth visualization mode"><button class="mode active" data-mode="heatmap">Heatmap</button><button class="mode" data-mode="grayscale">Grayscale</button><button class="mode" data-mode="overlay">Depth overlay</button><button class="mode" data-mode="pointcloud">Point cloud</button></div>
         <label class="toggle"><input id="interpolate" type="checkbox" checked> Edge-aware interpolation (off shows the raw depth grid)</label>
+        <label class="toggle"><input id="show-missing" type="checkbox" checked> Show missing depth (magenta hatch)</label>
+        <div class="depth-legend" aria-hidden="true"><span>near</span><i class="ramp"></i><span>far</span><i class="missing"></i><span>no depth</span></div>
         <div class="control"><label for="near">Near range <output id="near-value">0.20 m</output></label><input id="near" type="range" min="0.1" max="3" step="0.05" value="0.2"></div>
         <div class="control"><label for="far">Far range <output id="far-value">5.00 m</output></label><input id="far" type="range" min="1" max="10" step="0.1" value="5"></div>
         <div class="control"><label for="opacity">Overlay opacity <output id="opacity-value">65%</output></label><input id="opacity" type="range" min="0" max="100" step="1" value="65"></div>
