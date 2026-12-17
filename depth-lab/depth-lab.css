@@ -111,3 +111,9 @@ body.ar-active #depth-tap-target {
 body.ar-active #xr-dom-overlay .panel { z-index: 1; }
 body.ar-active .diagnostics-drawer { z-index: 2; }
 body.ar-active #exit-ar { z-index: 3; }
+
+/* Depth type picker and interpolation toggle */
+.depth-type-picker { display: inline-flex; align-items: center; gap: 8px; margin: 0 12px 10px 0; color: #b8c5d7; font-size: 12px; }
+.depth-type-picker select { font: inherit; font-size: 12px; color: #e5f1e9; background: #172337; border: 1px solid #3a4960; border-radius: 8px; padding: 8px; }
+.toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: #b8c5d7; font-size: 11px; }
+.toggle input { accent-color: #8ec5a8; }

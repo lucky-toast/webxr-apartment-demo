@@ -10,7 +10,7 @@
 <body>
   <header class="topbar"><a href="../" class="back">← Juniper Court</a><div><span class="eyebrow">WEBXR EXPERIMENT</span><h1>Depth Lab</h1></div><span class="live-indicator" id="live-indicator">IDLE</span></header>
   <main>
-    <section class="intro"><p>Explore the depth data exposed by your browser while sweeping your phone around a room. This page uses the WebXR camera and depth information from the same AR session.</p><button id="start-ar" class="primary">Start AR scan</button><p id="status" class="status" role="status">Checking WebXR support…</p></section>
+    <section class="intro"><p>Explore the depth data exposed by your browser while sweeping your phone around a room. This page uses the WebXR camera and depth information from the same AR session.</p><label class="depth-type-picker" for="depth-type">Depth type <select id="depth-type"><option value="raw" selected>Raw — per-frame, lower latency, sparser</option><option value="smooth">Smooth — temporally filtered, denser, laggy</option></select></label><button id="start-ar" class="primary">Start AR scan</button><p id="status" class="status" role="status">Checking WebXR support…</p></section>
     <section class="workspace">
       <div class="viewport-wrap">
         <div id="xr-root" aria-label="Augmented reality depth visualization"></div>
@@ -24,6 +24,7 @@
       <aside class="panel">
         <div class="panel-heading"><h2>Visualization</h2><span id="depth-state" class="state">NO DATA</span></div>
         <div class="mode-grid" role="group" aria-label="Depth visualization mode"><button class="mode active" data-mode="heatmap">Heatmap</button><button class="mode" data-mode="grayscale">Grayscale</button><button class="mode" data-mode="overlay">Depth overlay</button><button class="mode" data-mode="pointcloud">Point cloud</button></div>
+        <label class="toggle"><input id="interpolate" type="checkbox" checked> Edge-aware interpolation (off shows the raw depth grid)</label>
         <div class="control"><label for="near">Near range <output id="near-value">0.20 m</output></label><input id="near" type="range" min="0.1" max="3" step="0.05" value="0.2"></div>
         <div class="control"><label for="far">Far range <output id="far-value">5.00 m</output></label><input id="far" type="range" min="1" max="10" step="0.1" value="5"></div>
         <div class="control"><label for="opacity">Overlay opacity <output id="opacity-value">65%</output></label><input id="opacity" type="range" min="0" max="100" step="1" value="65"></div>
@@ -40,7 +41,7 @@
         <summary>Diagnostics <span id="tracking-state" class="state">NOT TRACKING</span></summary>
         <div class="diagnostics-content">
     <section class="diagnostics"><div class="section-heading"><div><span class="eyebrow">LIVE TELEMETRY</span><h2>Depth diagnostics</h2></div></div>
-      <div class="metrics"><div class="metric"><span>Depth resolution</span><strong id="resolution">—</strong></div><div class="metric"><span>Data format</span><strong id="format">—</strong></div><div class="metric"><span>Depth usage</span><strong id="usage">—</strong></div><div class="metric"><span>Valid pixels (sampled)</span><strong id="valid">—</strong></div><div class="metric"><span>Depth range</span><strong id="range">—</strong></div><div class="metric"><span>Depth FPS</span><strong id="fps">—</strong></div><div class="metric"><span>Camera pose</span><strong id="pose">—</strong></div><div class="metric"><span>Frame age</span><strong id="frame-age">—</strong></div><div class="metric"><span>CPU depth copy</span><strong id="cpu-prep">—</strong></div><div class="metric"><span>Point-cloud CPU</span><strong id="point-cost">—</strong></div><div class="metric"><span>Rendered points</span><strong id="point-count">—</strong></div></div>
+      <div class="metrics"><div class="metric"><span>Depth resolution</span><strong id="resolution">—</strong></div><div class="metric"><span>Data format</span><strong id="format">—</strong></div><div class="metric"><span>Depth usage</span><strong id="usage">—</strong></div><div class="metric"><span>Depth type</span><strong id="depth-type-granted">—</strong></div><div class="metric"><span>Valid pixels (sampled)</span><strong id="valid">—</strong></div><div class="metric"><span>Depth range</span><strong id="range">—</strong></div><div class="metric"><span>New depth frames/s</span><strong id="fps">—</strong></div><div class="metric"><span>XR frames/s</span><strong id="xr-fps">—</strong></div><div class="metric"><span>Camera pose</span><strong id="pose">—</strong></div><div class="metric"><span>Frame age</span><strong id="frame-age">—</strong></div><div class="metric"><span>CPU depth copy</span><strong id="cpu-prep">—</strong></div><div class="metric"><span>Point-cloud CPU</span><strong id="point-cost">—</strong></div><div class="metric"><span>Rendered points</span><strong id="point-count">—</strong></div></div>
       <p class="footnote">Depth values are reported by the browser's WebXR runtime. WebXR does not guarantee that native ARCore confidence images or its complete Raw Depth output are exposed to webpages.</p>
     </section>
         </div>

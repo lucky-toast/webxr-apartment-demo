@@ -58,3 +58,11 @@ Depth Lab controls and diagnostics are rendered inside the WebXR DOM overlay so 
 
 
 The Depth Lab now keeps a post-session report on the page after AR exits. It records time to first depth, a heuristic depth-map stabilization time, average depth update rate, final depth coverage/range, and hand-response measurements. For hand tests, tap a wall pixel in the live depth view, then press **Mark hand entering** immediately before moving your hand over that point; press **Mark hand leaving** immediately before moving it away. The report appears in the normal browser page after the AR session ends. Hand response timings include the user's marker timing and are measured at the selected pixel, not from ARCore internals.
+
+### Depth Lab: raw depth, frame timing, full-resolution grid
+
+Before starting AR, pick **Raw** (the default) or **Smooth** depth. Smooth is ARCore's temporally filtered depth: dense, but it blends each image with earlier ones, so an object moving in front of a far wall takes seconds to show up and is under-reported while the blend catches up. Raw (`depthTypeRequest: ['raw']`, Chrome 139+) reports each image on its own: sparser and noisier, but it responds within a frame or two. Diagnostics show the depth type actually granted; older Chrome silently gives smooth depth.
+
+The runtime returns a depth buffer on every XR frame even when ARCore has no new image. The lab skips byte-identical repeats, so **New depth frames/s**, frame age, and hand-response times count only real updates. **XR frames/s** is shown separately. A hand response is timed at the first of the two depth frames that confirm it.
+
+The depth grid itself is coarse (often 160×90), which is a runtime limit. The heatmap now interpolates it with edge-aware bilinear filtering (smooth inside a surface, sharp at depth edges); untick the toggle to see the raw grid. The point cloud is reconstructed on the GPU, one point per depth pixel and updated on every new depth image. Previously it was decimated to about a quarter of the pixels and refreshed every 200 ms.

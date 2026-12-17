@@ -11,26 +11,23 @@ const ui = {
   cpuPrep: $('cpu-prep'), pointCost: $('point-cost'), pointCount: $('point-count'),
   near: $('near'), far: $('far'), opacity: $('opacity'),
   markHandEnter: $('mark-hand-enter'), markHandLeave: $('mark-hand-leave'), handTestHint: $('hand-test-hint'), handTestState: $('hand-test-state'),
-  tapTarget: $('depth-tap-target'),
+  tapTarget: $('depth-tap-target'), depthTypeSelect: $('depth-type'), depthTypeGranted: $('depth-type-granted'),
+  xrFps: $('xr-fps'), interpolate: $('interpolate'),
   results: $('session-results'), resultsMeta: $('results-meta'), resultsMetrics: $('results-metrics'), resultsEvents: $('results-events'), dismissResults: $('dismiss-results')
 };
 
 const state = {
-  mode: 'heatmap', near: 0.2, far: 5, opacity: 0.65, frozen: false,
+  mode: 'heatmap', near: 0.2, far: 5, opacity: 0.65, frozen: false, interpolate: true,
   session: null, renderer: null, scene: null, camera: null, referenceSpace: null,
   depthTexture: null, depthMaterial: null, depthPlane: null, points: null,
-  latest: null, lastDepthTime: 0, lastStatsAt: 0, lastPointCloudAt: 0,
-  depthFrames: 0, fpsFrames: 0, fpsStart: 0, depthFps: 0,
+  latest: null, lastDepthTime: 0, lastStatsAt: 0,
+  // depthFrames counts *new* depth images. The runtime hands back the same buffer on XR frames
+  // where ARCore has not produced a new one; those are counted in xrFrames only.
+  depthFrames: 0, xrFrames: 0, fpsStart: 0, depthFps: 0, hasDepth: false, pointGridKey: null,
   sample: null, disposed: false, rawBuffer: null, rawFormat: null,
-  lastCpuPrepMs: 0, lastPointCloudMs: 0, lastPointCount: 0,
+  lastCpuPrepMs: 0, lastPointCount: 0,
   sessionData: null, lastDepthSignature: null, stableChecks: 0, pendingHandEvent: null,
   scratch: {
-    inverseMap: new THREE.Matrix4(),
-    inverseProjection: new THREE.Matrix4(),
-    cameraWorld: new THREE.Matrix4(),
-    depthUv: new THREE.Vector4(),
-    ray: new THREE.Vector4(),
-    cameraPoint: new THREE.Vector4(),
     planePosition: new THREE.Vector3(0, 0, -0.48),
     planeQuaternion: new THREE.Quaternion(),
     planeScale: new THREE.Vector3(1, 1, 1),
@@ -57,7 +54,37 @@ const fragmentShader = `
   uniform float farMeters;
   uniform float opacity;
   uniform int mode;
+  uniform vec2 depthSize;
+  uniform bool interpolate;
   varying vec2 vUv;
+  float metersAt(vec2 uv) {
+    vec4 s = texture2D(depthMap, uv);
+    float raw = packedDepth ? dot(s.rg, vec2(255.0, 65280.0)) : s.r;
+    return raw * rawToMeters;
+  }
+  float isValid(float m) { return (m > 0.001 && m <= 100.0) ? 1.0 : 0.0; }
+  // Bilinear interpolation of the coarse depth grid that refuses to blend across depth edges:
+  // a neighbour only contributes if it is valid and close to the nearest texel's depth. This
+  // smooths gradients inside a surface while a hand in front of a wall keeps a sharp outline.
+  // (Packed luminance-alpha depth cannot use hardware filtering, so it is done by hand.)
+  float edgeAwareMeters(vec2 uv) {
+    float ref = metersAt(uv);
+    if (isValid(ref) == 0.0) return 0.0;
+    vec2 inv = 1.0 / depthSize;
+    vec2 p = uv * depthSize - 0.5;
+    vec2 base = floor(p);
+    vec2 f = p - base;
+    vec2 c = (base + 0.5) * inv;
+    float d00 = metersAt(c), d10 = metersAt(c + vec2(inv.x, 0.0));
+    float d01 = metersAt(c + vec2(0.0, inv.y)), d11 = metersAt(c + inv);
+    float tol = 0.04 + 0.06 * ref;
+    float w00 = (1.0 - f.x) * (1.0 - f.y) * isValid(d00) * step(abs(d00 - ref), tol);
+    float w10 = f.x * (1.0 - f.y) * isValid(d10) * step(abs(d10 - ref), tol);
+    float w01 = (1.0 - f.x) * f.y * isValid(d01) * step(abs(d01 - ref), tol);
+    float w11 = f.x * f.y * isValid(d11) * step(abs(d11 - ref), tol);
+    float sum = w00 + w10 + w01 + w11;
+    return sum > 1e-4 ? (w00 * d00 + w10 * d10 + w01 * d01 + w11 * d11) / sum : ref;
+  }
   vec3 palette(float t) {
     return clamp(vec3(
       1.5 - abs(4.0*t - 3.0),
@@ -71,9 +98,7 @@ const fragmentShader = `
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
       gl_FragColor = vec4(0.0); return;
     }
-    vec4 sampleValue = texture2D(depthMap, uv);
-    float raw = packedDepth ? dot(sampleValue.rg, vec2(255.0, 65280.0)) : sampleValue.r;
-    float meters = raw * rawToMeters;
+    float meters = interpolate ? edgeAwareMeters(uv) : metersAt(uv);
     if (meters <= 0.001 || meters > 100.0) { gl_FragColor = vec4(0.0); return; }
     float t = clamp((meters - nearMeters) / max(0.001, farMeters - nearMeters), 0.0, 1.0);
     if (mode == 1) {
@@ -84,6 +109,47 @@ const fragmentShader = `
       gl_FragColor = vec4(palette(t), opacity);
     }
   }
+`;
+
+// Point cloud reconstructed on the GPU: one vertex per depth pixel (the full grid, not a decimated
+// one), each unprojected in the vertex shader from the depth texture. No per-frame CPU work, and it
+// updates on every new depth image instead of on a throttled timer.
+const pointVertexShader = `
+  uniform sampler2D depthMap;
+  uniform bool packedDepth;
+  uniform float rawToMeters;
+  uniform mat4 depthToView;
+  uniform mat4 inverseProjection;
+  uniform mat4 captureCameraWorld;
+  uniform float nearMeters;
+  uniform float farMeters;
+  uniform float cellPixels;
+  varying vec3 vColor;
+  vec3 palette(float t) {
+    return clamp(vec3(1.5 - abs(4.0*t - 3.0), 1.5 - abs(4.0*t - 2.0), 1.5 - abs(4.0*t - 1.0)), 0.0, 1.0);
+  }
+  void main() {
+    vec2 depthUv = position.xy;
+    vec4 s = texture2D(depthMap, depthUv);
+    float raw = packedDepth ? dot(s.rg, vec2(255.0, 65280.0)) : s.r;
+    float meters = raw * rawToMeters;
+    if (!(meters > 0.08 && meters < 12.0)) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vColor = vec3(0.0); return;
+    }
+    vec2 viewUv = (depthToView * vec4(depthUv, 0.0, 1.0)).xy;
+    vec4 ray = inverseProjection * vec4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, 1.0, 1.0);
+    vec3 dir = ray.xyz / ray.w;
+    vec3 cameraPoint = dir * (meters / -dir.z);
+    vec4 mv = viewMatrix * (captureCameraWorld * vec4(cameraPoint, 1.0));
+    gl_Position = projectionMatrix * mv;
+    // Sized so neighbouring depth pixels just touch when seen from where they were captured.
+    gl_PointSize = clamp(cellPixels * meters / max(0.05, -mv.z), 1.0, 64.0);
+    vColor = palette(clamp((meters - nearMeters) / max(0.01, farMeters - nearMeters), 0.0, 1.0));
+  }
+`;
+const pointFragmentShader = `
+  varying vec3 vColor;
+  void main() { gl_FragColor = vec4(vColor, 0.95); }
 `;
 
 function setStatus(message, isError = false) {
@@ -108,6 +174,12 @@ function updateUniforms() {
   u.nearMeters.value = state.near;
   u.farMeters.value = Math.max(state.near + 0.05, state.far);
   u.opacity.value = state.opacity;
+  u.interpolate.value = state.interpolate;
+  if (state.points) {
+    const pu = state.points.material.uniforms;
+    pu.nearMeters.value = u.nearMeters.value;
+    pu.farMeters.value = u.farMeters.value;
+  }
 }
 function sourceArray(info, format) {
   const { data, width, height } = info;
@@ -140,8 +212,35 @@ function ensureDepthTexture(width, height, format) {
   state.depthTexture.unpackAlignment = 1;
   state.depthTexture.flipY = false;
   state.depthTexture.needsUpdate = true;
+  state.hasDepth = false;
   state.depthMaterial.uniforms.depthMap.value = state.depthTexture;
   state.depthMaterial.uniforms.packedDepth.value = format === 'luminance-alpha';
+  state.depthMaterial.uniforms.depthSize.value.set(width, height);
+  ensurePointGrid(width, height, format);
+}
+// One vertex per depth pixel; position.xy holds the pixel centre in depth-image UV.
+function ensurePointGrid(width, height, format) {
+  if (!state.points) return;
+  const key = `${width}x${height}`;
+  const pu = state.points.material.uniforms;
+  pu.depthMap.value = state.depthTexture;
+  pu.packedDepth.value = format === 'luminance-alpha';
+  if (state.pointGridKey === key) return;
+  const grid = new Float32Array(width * height * 3);
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i += 3) {
+      grid[i] = (x + 0.5) / width; grid[i + 1] = (y + 0.5) / height;
+    }
+  }
+  state.points.geometry.setAttribute('position', new THREE.BufferAttribute(grid, 3));
+  state.points.geometry.setDrawRange(0, width * height);
+  state.pointGridKey = key;
+  state.lastPointCount = width * height;
+}
+function sameBuffer(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 function readMeters(raw, index, format, scale) {
   if (format === 'float32') return raw[index] > 0 ? raw[index] * scale : 0;
@@ -175,10 +274,18 @@ function updateDepth(info, view, time) {
   // array; avoid allocating and converting a new Float32Array for every XR frame.
   const cpuPrepStart = performance.now();
   const source = sourceArray(info, format);
-  state.rawBuffer.set(source);
-  state.depthTexture.needsUpdate = true;
   state.depthMaterial.uniforms.viewToDepth.value.fromArray(info.normDepthBufferFromNormView.matrix);
   state.depthMaterial.uniforms.rawToMeters.value = info.rawValueToMeters;
+  // The runtime returns depth on every XR frame (~60 Hz) but ARCore produces new depth images
+  // more slowly. Treat byte-identical buffers as repeats: skip the texture upload and don't let
+  // them count as depth frames, so FPS, frame age and hand-test timings reflect real updates.
+  if (state.hasDepth && sameBuffer(source, state.rawBuffer)) {
+    state.lastCpuPrepMs = performance.now() - cpuPrepStart;
+    return;
+  }
+  state.rawBuffer.set(source);
+  state.hasDepth = true;
+  state.depthTexture.needsUpdate = true;
   state.lastCpuPrepMs = performance.now() - cpuPrepStart;
 
   state.scratch.matrixBuffer.set(info.normDepthBufferFromNormView.matrix);
@@ -213,12 +320,7 @@ function updateDepth(info, view, time) {
     updateDiagnostics(info, stats, view, time);
     state.lastStatsAt = time;
   }
-  // Point-cloud reconstruction is deliberately decimated. It is a diagnostic view, not
-  // part of the per-frame depth acquisition path.
-  if (state.mode === 'pointcloud' && time - state.lastPointCloudAt >= 200) {
-    updatePointCloud(state.latest);
-    state.lastPointCloudAt = time;
-  }
+  updatePointCloud(state.latest);
 }
 function updateStability(signature, time) {
   if (!state.sessionData) return;
@@ -260,9 +362,14 @@ function checkPendingHandEvent(time) {
   const detected = current > 0 && (pending.kind === 'enter'
     ? current <= pending.baseline - threshold
     : current >= pending.baseline + threshold);
-  pending.confirmations = detected ? pending.confirmations + 1 : 0;
+  // Two consecutive *new* depth frames must agree, to reject single-frame noise (raw depth is
+  // noisier). The response time is taken from the first of them, not the confirming one.
+  if (detected) {
+    if (pending.confirmations === 0) pending.firstDetectedAt = time;
+    pending.confirmations++;
+  } else pending.confirmations = 0;
   if (pending.confirmations >= 2) {
-    const elapsedMs = Math.max(0, time - pending.startedAt);
+    const elapsedMs = Math.max(0, pending.firstDetectedAt - pending.startedAt);
     state.sessionData?.handEvents.push({ kind: pending.kind, elapsedMs, fromMeters: pending.baseline, toMeters: current, detected: true });
     ui.handTestState.textContent = `${pending.kind === 'enter' ? 'Hand entry' : 'Hand removal'} detected in ${(elapsedMs / 1000).toFixed(2)} s (${pending.baseline.toFixed(2)} → ${current.toFixed(2)} m).`;
     state.pendingHandEvent = null;
@@ -278,69 +385,31 @@ function updateDiagnostics(info, stats, view, time) {
   ui.resolution.textContent = `${info.width} × ${info.height}`;
   ui.format.textContent = state.session.depthDataFormat || 'unknown';
   ui.usage.textContent = state.session.depthUsage || 'unknown';
+  ui.depthTypeGranted.textContent = grantedDepthType(state.session);
   ui.valid.textContent = `~${stats.validPercent.toFixed(1)}%`;
   ui.range.textContent = stats.validPercent ? `${stats.min.toFixed(2)}–${stats.max.toFixed(2)} m` : 'No valid samples';
   const p = view.transform.position;
   ui.pose.textContent = `${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)} m`;
   ui.frameAge.textContent = `${Math.max(0, time - state.lastDepthTime).toFixed(0)} ms`;
   ui.cpuPrep.textContent = `${state.lastCpuPrepMs.toFixed(2)} ms`;
-  ui.pointCost.textContent = `${state.lastPointCloudMs.toFixed(2)} ms`;
+  ui.pointCost.textContent = 'GPU (0 ms CPU)';
   ui.pointCount.textContent = state.lastPointCount.toLocaleString();
   setState(ui.depthState, 'DEPTH ACTIVE', true);
 }
+// The point cloud is built on the GPU; this only hands it the geometry of the depth frame. The
+// camera pose is the one the depth was captured with, so points stay locked to the world while
+// the phone moves between depth updates (and while frozen).
 function updatePointCloud(frameData) {
-  if (!state.points || !state.renderer) return;
-  const pointStart = performance.now();
-  const { raw, width, height, matrix, projection, cameraMatrix, format, rawValueToMeters } = frameData;
-  const scratch = state.scratch;
-  scratch.inverseMap.fromArray(matrix).invert();
-  scratch.inverseProjection.fromArray(projection).invert();
-  scratch.cameraWorld.fromArray(cameraMatrix);
-
-  const stride = Math.max(2, Math.ceil(Math.sqrt((width * height) / 10000)));
-  const positions = state.points.geometry.attributes.position.array;
-  const colors = state.points.geometry.attributes.color.array;
-  const capacity = positions.length / 3;
-  let count = 0;
-  const depthUv = scratch.depthUv;
-  const ray = scratch.ray;
-  const cameraPoint = scratch.cameraPoint;
-
-  for (let y = 0; y < height && count < capacity; y += stride) {
-    for (let x = 0; x < width && count < capacity; x += stride) {
-      const meters = readMeters(raw, y * width + x, format, rawValueToMeters);
-      if (!(meters > 0.08 && meters < 12)) continue;
-
-      depthUv.set((x + 0.5) / width, (y + 0.5) / height, 0, 1).applyMatrix4(scratch.inverseMap);
-      const ndcX = depthUv.x * 2 - 1;
-      const ndcY = 1 - depthUv.y * 2;
-      ray.set(ndcX, ndcY, 1, 1).applyMatrix4(scratch.inverseProjection);
-      if (Math.abs(ray.w) < 1e-6) continue;
-      const invW = 1 / ray.w;
-      const rayZ = ray.z * invW;
-      if (Math.abs(rayZ) < 1e-6) continue;
-      const scale = meters / -rayZ;
-      cameraPoint.set(ray.x * invW * scale, ray.y * invW * scale, -meters, 1).applyMatrix4(scratch.cameraWorld);
-
-      const offset = count * 3;
-      positions[offset] = cameraPoint.x;
-      positions[offset + 1] = cameraPoint.y;
-      positions[offset + 2] = cameraPoint.z;
-
-      const t = THREE.MathUtils.clamp((meters - state.near) / Math.max(0.01, state.far - state.near), 0, 1);
-      // Same approximate blue-to-red ramp as the heatmap, without allocating Color objects.
-      const r = THREE.MathUtils.clamp(1.5 - Math.abs(4 * t - 3), 0, 1);
-      const g = THREE.MathUtils.clamp(1.5 - Math.abs(4 * t - 2), 0, 1);
-      const b = THREE.MathUtils.clamp(1.5 - Math.abs(4 * t - 1), 0, 1);
-      colors[offset] = r; colors[offset + 1] = g; colors[offset + 2] = b;
-      count++;
-    }
-  }
-  state.points.geometry.attributes.position.needsUpdate = true;
-  state.points.geometry.attributes.color.needsUpdate = true;
-  state.points.geometry.setDrawRange(0, count);
-  state.lastPointCount = count;
-  state.lastPointCloudMs = performance.now() - pointStart;
+  if (!state.points || !frameData) return;
+  const pu = state.points.material.uniforms;
+  pu.depthToView.value.fromArray(frameData.matrix).invert();
+  pu.inverseProjection.value.fromArray(frameData.projection).invert();
+  pu.captureCameraWorld.value.fromArray(frameData.cameraMatrix);
+  pu.rawToMeters.value = frameData.rawValueToMeters;
+  // On-screen size of one depth pixel, from the XR framebuffer and the depth grid.
+  const layer = state.session?.renderState?.baseLayer;
+  const fbLong = layer ? Math.max(layer.framebufferWidth, layer.framebufferHeight) : 1080;
+  pu.cellPixels.value = 1.15 * fbLong / Math.max(frameData.width, frameData.height);
 }
 function sampleAt(clientX, clientY) {
   const frame = state.latest;
@@ -392,7 +461,8 @@ function makeScene() {
       depthMap: { value: null }, viewToDepth: { value: new THREE.Matrix4() },
       rawToMeters: { value: 0.001 }, packedDepth: { value: false },
       nearMeters: { value: state.near }, farMeters: { value: state.far },
-      opacity: { value: state.opacity }, mode: { value: 0 }
+      opacity: { value: state.opacity }, mode: { value: 0 },
+      depthSize: { value: new THREE.Vector2(1, 1) }, interpolate: { value: state.interpolate }
     },
     transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide
   });
@@ -412,10 +482,17 @@ function makeScene() {
   scene.add(plane);
 
   const geometry = new THREE.BufferGeometry();
-  const capacity = 10000;
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(THREE.DynamicDrawUsage));
-  geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(THREE.DynamicDrawUsage));
-  const pointsMaterial = new THREE.PointsMaterial({ size: 0.008, vertexColors: true, sizeAttenuation: true, depthTest: false, transparent: true, opacity: 0.95 });
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+  const pointsMaterial = new THREE.ShaderMaterial({
+    vertexShader: pointVertexShader, fragmentShader: pointFragmentShader,
+    uniforms: {
+      depthMap: { value: null }, packedDepth: { value: false }, rawToMeters: { value: 0.001 },
+      depthToView: { value: new THREE.Matrix4() }, inverseProjection: { value: new THREE.Matrix4() },
+      captureCameraWorld: { value: new THREE.Matrix4() },
+      nearMeters: { value: state.near }, farMeters: { value: state.far }, cellPixels: { value: 4 }
+    },
+    depthTest: true, depthWrite: true, transparent: false
+  });
   const points = new THREE.Points(geometry, pointsMaterial);
   points.frustumCulled = false; points.visible = false; points.renderOrder = 1100; scene.add(points);
   return { scene, camera, depthMaterial: material, depthPlane: plane, points };
@@ -424,6 +501,17 @@ function resize() {
   if (!state.renderer || state.session) return;
   state.renderer.setSize(ui.root.clientWidth, ui.root.clientHeight, false);
 }
+// The depth attributes throw when depth sensing was not granted.
+function safeDepthAttr(session, name) {
+  try { return session?.[name] || 'not exposed'; } catch { return 'not exposed'; }
+}
+function grantedDepthType(session) {
+  try {
+    const type = session?.depthType;
+    if (type) return type;
+    return type === null ? 'unspecified (runtime default)' : 'smooth (no depthType support)';
+  } catch { return 'not exposed'; }
+}
 async function startSession() {
   if (!navigator.xr) throw new Error('WebXR is unavailable. Open this page in Chrome on an ARCore-supported Android device over HTTPS.');
   const supported = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
@@ -431,16 +519,23 @@ async function startSession() {
   const options = {
     requiredFeatures: ['local'],
     optionalFeatures: ['depth-sensing', 'dom-overlay'],
-    depthSensing: { usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] },
+    depthSensing: {
+      usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'],
+      // 'smooth' is ARCore's temporally filtered depth: dense, but it blends each image with
+      // earlier ones, so a hand moving in front of a far wall takes seconds to appear and is
+      // under-reported while blending. 'raw' is per-frame: sparser and noisier, far more responsive.
+      // Chrome 139+ honours this; older versions ignore it and give smooth depth.
+      depthTypeRequest: [ui.depthTypeSelect.value]
+    },
     domOverlay: { root: ui.overlay }
   };
+  const withoutDepth = { ...options };
+  delete withoutDepth.depthSensing;
   let session;
   try {
     session = await navigator.xr.requestSession('immersive-ar', options);
   } catch (error) {
-    const fallback = { ...options };
-    delete fallback.depthSensing;
-    session = await navigator.xr.requestSession('immersive-ar', fallback);
+    session = await navigator.xr.requestSession('immersive-ar', withoutDepth);
   }
 
   if (!session.domOverlayState) {
@@ -449,11 +544,12 @@ async function startSession() {
   }
 
   state.session = session; state.disposed = false; state.frozen = false; state.latest = null;
-  state.rawBuffer = null; state.rawFormat = null; state.lastStatsAt = 0; state.lastPointCloudAt = 0;
-  state.lastDepthTime = 0; state.depthFrames = 0; state.fpsFrames = 0;
+  state.rawBuffer = null; state.rawFormat = null; state.lastStatsAt = 0; state.hasDepth = false; state.pointGridKey = null;
+  state.lastDepthTime = 0; state.depthFrames = 0; state.xrFrames = 0;
   state.lastDepthSignature = null; state.stableChecks = 0; state.pendingHandEvent = null;
   state.sessionData = { startedAt: performance.now(), startedWall: new Date(), firstDepthMs: null, stableMs: null,
-    totalDepthFrames: 0, width: null, height: null, format: session.depthDataFormat || 'unknown', usage: session.depthUsage || 'unknown',
+    totalDepthFrames: 0, width: null, height: null, format: safeDepthAttr(session, 'depthDataFormat'), usage: safeDepthAttr(session, 'depthUsage'),
+    requestedType: ui.depthTypeSelect.value, depthType: grantedDepthType(session),
     validPercent: null, minDepth: null, maxDepth: null, lastChangedPercent: null, handEvents: [] };
   ui.results.hidden = true; ui.handTestState.textContent = 'No test running';
   clearSample();
@@ -468,8 +564,12 @@ async function startSession() {
     setState(ui.depthState, 'DEPTH NOT GRANTED');
     setStatus('AR started, but this browser did not enable WebXR depth sensing. The diagnostics page is still running.');
   }
-  ui.usage.textContent = session.depthUsage || 'not exposed';
-  ui.format.textContent = session.depthDataFormat || 'not exposed';
+  ui.usage.textContent = safeDepthAttr(session, 'depthUsage');
+  ui.format.textContent = safeDepthAttr(session, 'depthDataFormat');
+  ui.depthTypeGranted.textContent = grantedDepthType(session);
+  if (session.enabledFeatures?.includes('depth-sensing') && ui.depthTypeSelect.value === 'raw' && grantedDepthType(session) !== 'raw') {
+    setStatus(`Asked for raw depth but got ${grantedDepthType(session)}. Chrome 139+ is needed for raw depth; expect laggy, smoothed depth.`);
+  }
   await state.renderer.xr.setSession(session);
   document.body.classList.add('ar-active');
   $('diagnostics-drawer').open = false;
@@ -509,9 +609,12 @@ function onXRFrame(time, frame) {
     }
   } else setState(ui.tracking, 'TRACKING LOST');
 
+  state.xrFrames++;
   if (time - state.fpsStart >= 1000) {
-    ui.fps.textContent = state.depthFrames ? `${state.depthFrames} fps` : '—';
-    state.depthFrames = 0; state.fpsStart = time;
+    const seconds = (time - state.fpsStart) / 1000;
+    ui.fps.textContent = state.depthFrames ? `${(state.depthFrames / seconds).toFixed(1)} fps` : '—';
+    ui.xrFps.textContent = `${(state.xrFrames / seconds).toFixed(0)} fps`;
+    state.depthFrames = 0; state.xrFrames = 0; state.fpsStart = time;
   }
   if (state.lastDepthTime) ui.frameAge.textContent = `${Math.max(0, time - state.lastDepthTime).toFixed(0)} ms`;
   if (state.lastDepthTime && time - state.lastDepthTime > 750 && !state.frozen && ui.depthState.textContent !== 'DEPTH STALE') setState(ui.depthState, 'DEPTH STALE');
@@ -528,7 +631,8 @@ function renderSessionResults(data, endedAt) {
     ['Session duration', `${(durationMs / 1000).toFixed(1)} s`],
     ['Time to first depth', data.firstDepthMs == null ? 'No depth received' : `${(data.firstDepthMs / 1000).toFixed(2)} s`],
     ['Depth-map stabilization*', data.stableMs == null ? 'Not reached' : `${(data.stableMs / 1000).toFixed(2)} s`],
-    ['Average depth rate', `${avgFps.toFixed(1)} fps`],
+    ['Average new-depth rate', `${avgFps.toFixed(1)} fps`],
+    ['Depth type', `${data.depthType} (asked ${data.requestedType})`],
     ['Depth resolution', data.width ? `${data.width} × ${data.height}` : 'Unavailable'],
     ['Depth access', `${data.usage} · ${data.format}`],
     ['Valid pixels (last sample)', data.validPercent == null ? '—' : `${data.validPercent.toFixed(1)}%`],
@@ -584,6 +688,7 @@ function endSession() {
   state.session = null; state.renderer = null; state.latest = null;
   state.depthMaterial = null; state.depthPlane = null; state.points = null;
   state.rawBuffer = null; state.rawFormat = null; state.pendingHandEvent = null;
+  state.hasDepth = false; state.pointGridKey = null;
   ui.placeholder.hidden = false; ui.exit.style.display = 'none';
   ui.live.textContent = 'IDLE'; ui.live.classList.remove('active');
   ui.start.disabled = false; ui.start.textContent = 'Start AR scan';
@@ -602,21 +707,17 @@ ui.start.addEventListener('click', async () => {
     setStatus(error.message || String(error), true);
   }
 });
-document.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => {
-  setMode(button.dataset.mode);
-  if (state.latest && state.mode === 'pointcloud') updatePointCloud(state.latest);
-}));
+document.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
+ui.interpolate.addEventListener('change', () => { state.interpolate = ui.interpolate.checked; updateUniforms(); });
 ui.near.addEventListener('input', () => {
   state.near = Number(ui.near.value);
   $('near-value').textContent = `${state.near.toFixed(2)} m`;
   updateUniforms();
-  if (state.latest && state.mode === 'pointcloud') updatePointCloud(state.latest);
 });
 ui.far.addEventListener('input', () => {
   state.far = Number(ui.far.value);
   $('far-value').textContent = `${state.far.toFixed(2)} m`;
   updateUniforms();
-  if (state.latest && state.mode === 'pointcloud') updatePointCloud(state.latest);
 });
 ui.opacity.addEventListener('input', () => {
   state.opacity = Number(ui.opacity.value) / 100;
